@@ -639,11 +639,51 @@ if (motherGene.makeAdhesin && 20 > cell.linkCount && 20 > cell2.linkCount) { 新
   编辑器控件与存档字段一并移除）。
 - 证据与逐项对照见 `analysis/Macro版分裂与黏附代码核对.md`。
 
-**已知未对齐（v0.53.0 记录，未改）**：Macro 版的连接对象存的是**两侧各自的局部角**
+**已知未对齐（v0.53.0 记录，v0.54.0 评估可实现）**：Macro 版的连接对象存的是**两侧各自的局部角**
 （`AdhesinLink.c = d7 − 母朝向`、`.d = (π + d7) − 子朝向`）加长度与强度；本项目的
 `CellArray.link_angle` 只存一个世界角，且 `CellPhysics._solve_links()` 不读它 ——
 即连接是**纯距离弹簧，无方向约束**。这是「链条屈曲成团」与 Cell Lab「延续成一条线」之间
 剩下的结构性差异。
+
+**可实现性**（结论：可以，属于内核级改动，按一次独立版本做）：
+
+1. `CellArray` 把 `link_angle`（世界角）换成 `link_local_a` / `link_local_b` 两个局部角；
+   建连时 `local_a = atan2(dir) − cell_orientation[a]`、`local_b = atan2(−dir) − cell_orientation[b]`。
+2. `_solve_links` / `step_verlet_and_links` 改成「端点弹簧」：端点 =
+   `pos + (r − 0.4·min(r_a,r_b))·(cos(orientation + local), sin(...))`，
+   静止长度 = Cell Lab 的 `link.l`（端点距，约等于 0），中心距平衡点自然落到 `r_a + r_b − 0.8·min ≈ 1.2r`。
+3. 原生内核签名从 16 参扩到 19 参（多 `cell_orientation` + 两个局部角数组），
+   `PhysicsStepParityProbe` 同步重写。
+4. `SCHEMA_VERSION` 9 → 10（旧档 `link_angle` 反推：局部角 = 世界角 − 当时朝向，朝向未存档则填 0 并标记为 legacy）。
+5. state hash 会变（连接语义变了），`LINK_TEAR_RATIO` 与 `SplitBandProbe` 的伸长比基线都要重测。
+
+**注意**：这会改变链条的平衡间距（2r → 1.2r），细胞会像 Cell Lab 那样**互相嵌入**，是观感上的大改，
+必须与 `SplitBandProbe`、`chain_glue_on` 的读数一起验收。
+
+**渲染尺寸不变式（v0.54.0，`tools/CellExtentProbe.gd` 常驻闸门）**：
+
+> **细胞的 quad 必须比细胞本身大，轮廓才不会被 quad 的直边裁掉。**
+
+- shader 里 `p = (UV − 0.5)·2·cell_pad`，`|p| = 1` 恒等于物理半径；quad 边长 = `2r·CELL_PAD`（`CELL_PAD = 1.30`）。
+- 轮廓画在 `|sd| < outline_width`，外沿在 `1 + outline_width + aa`；`aa` 上限 0.22，
+  因此 `1.30 > 1 + 0.07 + 0.22` 恒成立。
+- 探针沿 0° / 90° / 45° 三个方向量外沿，三者必须一致（差 ≤ 1.5 px）。
+  被 quad 裁掉时 0° 读到直边、45° 读到圆弧，比值 1.16 —— 即用户看到的「八边形」。
+
+**参数纹理不变式（v0.54.0，`tools/CellParamsTextureProbe.gd` 常驻闸门）**：
+
+> **参数纹理必须是二维网格，单维不得超过 `GL_MAX_TEXTURE_SIZE`。**
+
+- 行宽 `TEX_ROW_TEXELS = 2048`（128 细胞/行），行数 `ceil(capacity / 128)`；每细胞 16 texel 不跨行。
+- 违反时 `ImageTexture` 上传失败 → 采样器绑默认白纹理 → 全部细胞纯白；
+  且容量一旦建成，`_ensure_capacity` 不再重建 —— 所以灭菌后新细胞依旧白。
+
+**分裂预览指示器（v0.54.0，对齐 Cell Lab 官方版）**：
+
+- 虚线 = **分裂面**（垂直于分裂轴的弦），沿轴偏移 `r·(2·ratio1 − 1)`，两侧面积比 = 子代质量比；
+- 实线箭头 = 分裂轴，从圆心指向子代 2；圆心一个点；**没有带编号的外置标记**。
+- 几何抽成纯函数 `GenomePreview.split_indicator_geometry()`；`PreviewExtentProbe` 断言
+  「弦两端在膜上、偏移量 = `r·(2·ratio − 1)`、箭头尖在膜内」。
 
 ### 4.6 分布式神经与行为
 

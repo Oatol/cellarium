@@ -74,6 +74,10 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/CellExtentProbe.gd",
 	# v0.53.0：基因组预览画布闸门（个体铺满画布且不溢出）。
 	"res://tools/PreviewExtentProbe.gd",
+	# v0.54.0：参数纹理尺寸闸门（2000+ 细胞时不得超出 GL 纹理上限 → 全白）。
+	"res://tools/CellParamsTextureProbe.gd",
+	# v0.54.0：分裂「弹开」动态闸门（出生距 0.2r，之后必须真的分开）。
+	"res://tools/DivisionKickProbe.gd",
 	"res://tools/BehaviorSignalParityProbe.gd",
 	"res://tools/RenderCacheParityProbe.gd",
 	"res://tools/CollectInputsGridParityProbe.gd",

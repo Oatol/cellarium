@@ -7,7 +7,7 @@
 
 ## 0. 一句话现状
 
-我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，**v0.53.0 重建为 `3092226584`**（删除 `min_connections` 与 `child1_glue`/`child2_glue` 改变了 `Genome.hash()`）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
+我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，**v0.53.0 重建为 `3092226584`**（删除 `min_connections` 与 `child1_glue`/`child2_glue` 改变了 `Genome.hash()`；v0.54.0 全是只读渲染/UI 改动，hash 不变）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
 
 ---
 
@@ -253,10 +253,16 @@ eager 模式下 1025 细胞的分段：
 - `LinkDeriveProbe`：`failures=0`，`native_us` 应为个位数（1025 细胞 / 999 连接）。
 - `SplitAxisProbe`：`RESULT failures=0`，四用例瞬间 `axis_dy=0.000` —— **分裂排布只由分裂轴决定**（技术设计文档 §4.5 不变式）。
 
-**改渲染 / 预览画布时必须额外跑的两道**（v0.53.0 起，都需要真实窗口）：
-- `CellExtentProbe`（`--script`，真实 Vulkan 窗口）：`half_width == half_height == radius × zoom`，
-  `outer_*` 不得超过直径 —— 抓「细胞被拉伸 / quad 被裁」。
-- `PreviewExtentProbe`（`--script`，headless 可跑）：个体必须铺满预览画布且 `worst_overflow <= 1px`。
+**改渲染 / 预览画布时必须额外跑的几道**（v0.53.0 起，v0.54.0 补齐）：
+- `CellExtentProbe`（`--script`，真实 Vulkan 窗口）：`half_width == half_height == half_diagonal`，
+  三者都是 `radius × zoom × (1 + 轮廓带宽)` —— 抓「细胞被拉伸 / quad 把圆裁成八边形」。
+  **只看横竖两个方向抓不到八边形**，必须看 45°。
+- `CellParamsTextureProbe`（`--script`，headless）：参数纹理单维必须 ≤ 16384、宽必须等于
+  `TEX_ROW_TEXELS`、texel 总数 ≥ `capacity × 16` —— 抓「2000+ 细胞后整片纯白」。
+- `PreviewExtentProbe`（`--script`，headless 可跑）：个体必须铺满预览画布且 `worst_overflow <= 1px`；
+  另外逐 ratio 校验分裂指示器几何（弦端点在膜上、偏移 = `r(2·ratio−1)`、箭头尖在膜内）。
+- `DivisionKickProbe`（`--script`，headless）：分裂出生距必须是 0.10（单位 = 半径和），
+  之后必须真的分开到 ≥0.90 —— 抓「分裂后不分开」。
 
 **不要重试的路线（已证伪）**：
 - `beh_apply` / `apply_outputs_flat()` 下沉 C++（`Vector2.rotated` 与 `Math::sin/cos` 有 1 ULP 差异）。
@@ -265,6 +271,8 @@ eager 模式下 1025 细胞的分段：
 - 用「分裂后的 `cell_orientation`」反推分裂轴（已被 `Gene.e/f` 覆盖，见 §4.5）。
 - **给黏附加「按子代区分的开关」或「补连到下限」**：Macro 版 `SimulationWorld` 分裂末尾只有
   `if (motherGene.E && 20 > cell.l && 20 > cell2.l)` 一条路径，两者都没有对应物（v0.53.0 已删除）。
+- **靠「加宽 quad」以外的手段修八边形**：细胞被裁是 quad 几何边界，只能在 quad 尺寸或
+  shader 的 UV 归一上解决；`aa` 必须设上限，否则小细胞时轮廓外沿照样越界。
 
 **测量纪律（本轮新增，务必遵守）**：
 - 跑真实窗口基准前先确认没有残留 Godot 进程（`Get-Process | Where ProcessName -like "Godot*"`）。一个残留进程就能让 `dispatch+sync` 从 567 µs 涨到 4787 µs。

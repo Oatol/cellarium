@@ -19,6 +19,14 @@ const FrameProfiler: RefCounted = preload("res://scripts/system/FrameProfiler.gd
 
 ## 必须与 shaders/cell_membrane.gdshader 的 PARAM_TEXELS 一致。
 const PARAM_TEXELS: int = 16
+## 参数纹理每行的 texel 数。v0.54.0：从「1 行超宽纹理」改成二维网格。
+## 4000 细胞需要 64000 个 texel，单行会超过 GL_MAX_TEXTURE_SIZE（通常 16384），
+## 上传失败后采样器绑到默认白纹理 —— 那正是「2000+ 细胞后全变纯白」的成因。
+const TEX_ROW_TEXELS: int = 2048
+const CELLS_PER_ROW: int = TEX_ROW_TEXELS / PARAM_TEXELS
+## quad 相对细胞直径的放大倍数，给轮廓/发光留出溢出空间（否则被 quad 直边切成八边形）。
+## 必须 ≥ 1 + outline_width + aa 上限（0.07 + 0.22 = 0.29）。
+const CELL_PAD: float = 1.30
 ## 纹理与实例缓冲按这个粒度扩容，避免细胞数抖动时每帧重建 GPU 资源。
 const CAPACITY_STEP: int = 256
 const OUTLINE_SEGMENTS: int = 12
@@ -37,7 +45,7 @@ var _material: ShaderMaterial = null
 var _texture: ImageTexture = null
 var _image: Image = null
 var _capacity: int = 0
-var _tex_width: int = 0
+var _tex_rows: int = 1
 var _active_count: int = 0
 var _dirty: bool = true
 
@@ -104,11 +112,16 @@ func _ensure_capacity(cells: int) -> void:
 	if wanted <= _capacity:
 		return
 	_capacity = wanted
-	_tex_width = _capacity * PARAM_TEXELS
-	_image = Image.create(_tex_width, 1, false, Image.FORMAT_RGBAF)
+	# 容量按整行取整，保证每行最后一个细胞不跨行。
+	var rows: int = ceili(float(_capacity) / float(CELLS_PER_ROW))
+	_tex_rows = maxi(1, rows)
+	_image = Image.create(TEX_ROW_TEXELS, _tex_rows, false, Image.FORMAT_RGBAF)
 	_texture = ImageTexture.create_from_image(_image)
 	_material.set_shader_parameter("cell_params", _texture)
-	_material.set_shader_parameter("tex_width", float(_tex_width))
+	_material.set_shader_parameter("tex_width", float(TEX_ROW_TEXELS))
+	_material.set_shader_parameter("tex_rows", float(_tex_rows))
+	_material.set_shader_parameter("cells_per_row", float(CELLS_PER_ROW))
+	_material.set_shader_parameter("cell_pad", CELL_PAD)
 	# instance_count 会重建缓冲，只在扩容时设置；实际绘制数量用 visible_instance_count 控制。
 	multimesh.instance_count = _capacity
 	multimesh.visible_instance_count = 0
@@ -160,17 +173,20 @@ func _rebuild() -> void:
 	_ensure_capacity(count)
 
 	var params: PackedFloat32Array = result["cell_params"] as PackedFloat32Array
-	var needed_floats: int = _capacity * PARAM_TEXELS * 4
+	# 纹理是 TEX_ROW_TEXELS × _tex_rows 的网格，字节数必须与整块图像一致。
+	var needed_floats: int = TEX_ROW_TEXELS * _tex_rows * 4
 	if params.size() < needed_floats:
 		params.resize(needed_floats)
-	_image.set_data(_tex_width, 1, false, Image.FORMAT_RGBAF, params.to_byte_array())
+	_image.set_data(TEX_ROW_TEXELS, _tex_rows, false, Image.FORMAT_RGBAF, params.to_byte_array())
 	_texture.update(_image)
 
 	for index in range(count):
 		var cell_radius: float = maxf(1.0, float(radii[index]))
 		var center: Vector2 = centers[index]
+		# quad 边长 = 直径 × CELL_PAD；shader 用 cell_pad 把 UV 折回半径单位。
+		var half_extent: float = cell_radius * CELL_PAD
 		multimesh.set_instance_transform_2d(index, Transform2D(
-			Vector2(cell_radius * 2.0, 0.0), Vector2(0.0, cell_radius * 2.0), center
+			Vector2(half_extent * 2.0, 0.0), Vector2(0.0, half_extent * 2.0), center
 		))
 		multimesh.set_instance_custom_data(index, Color(float(index), 0.0, 0.0, 0.0))
 	multimesh.visible_instance_count = count

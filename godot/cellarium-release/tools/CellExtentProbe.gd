@@ -17,6 +17,9 @@ const CELL_POS: Vector2 = Vector2(250.0, 250.0)
 const BACKGROUND_PROBE: Vector2 = Vector2(250.0, 320.0)
 ## 允许的像素误差：抗锯齿 + 轮廓 1~2px。
 const TOLERANCE_PX: float = 3.5
+## 轮廓描边以物理边界为中心，外沿会越出半径 `outline_width + aa`（≈0.16r）。
+## 这是有意的（Cell Lab 的膜也有描边），只禁止明显超出这一圈的溢出。
+const OUTLINE_ALLOWANCE: float = 0.22
 
 var _failures: int = 0
 var _checks: int = 0
@@ -102,10 +105,14 @@ func _run() -> void:
 
 	var horizontal: Vector2 = _measure_run(captured, center_px, Vector2.RIGHT, background)
 	var vertical: Vector2 = _measure_run(captured, center_px, Vector2.DOWN, background)
+	# v0.54.0：45° 方向。轮廓外沿原本被 quad 直边裁掉时，0° 读到的是「直边」
+	# （= 半径），45° 读到的是「圆弧」（> 半径），于是细胞呈八边形。两者必须相等。
+	var diagonal: Vector2 = _measure_run(captured, center_px, Vector2(0.70710678, 0.70710678), background)
 	var half_h: float = horizontal.x
 	var half_v: float = vertical.x
-	print("CellExtentProbe: half_width=%.2f half_height=%.2f (ratio=%.3f)" % [
-		half_h, half_v, half_h / maxf(half_v, 0.001)])
+	var half_d: float = diagonal.x
+	print("CellExtentProbe: half_width=%.2f half_height=%.2f half_diagonal=%.2f (ratio=%.3f)" % [
+		half_h, half_v, half_d, half_h / maxf(half_v, 0.001)])
 
 	_check(half_h > 0.5 and half_v > 0.5, "cell must be drawn (half_width=%.2f half_height=%.2f)" % [half_h, half_v])
 	_check(absf(half_h - expected_px) <= TOLERANCE_PX,
@@ -115,14 +122,19 @@ func _run() -> void:
 	# 各向异性即「横向长条」：两轴半径比必须接近 1。
 	_check(absf(half_h - half_v) <= 2.0,
 		"cell must not be stretched anisotropically (half_width=%.2f half_height=%.2f)" % [half_h, half_v])
-	# 不得有内容画到直径之外（quad 被裁或阴影溢出）。
+	# 圆形不变式：0° 与 45° 的外沿必须一样远。被正方形 quad 裁掉的细胞在这里必然失败。
+	_check(absf(half_d - half_h) <= 1.5 and absf(half_d - half_v) <= 1.5,
+		"cell must be round, not clipped by the quad (h=%.2f v=%.2f diag=%.2f)" % [half_h, half_v, half_d])
+	# 不得有内容画到「直径 + 轮廓外沿」之外（quad 被裁或阴影溢出）。
+	# 轮廓带宽 = outline_width + aa，视觉上允许越出物理半径这一圈（Cell Lab 同样有描边）。
+	var outer_limit: float = expected_px * (1.0 + OUTLINE_ALLOWANCE) + TOLERANCE_PX
 	var outer_h: float = horizontal.y
 	var outer_v: float = vertical.y
-	print("CellExtentProbe: outer_width=%.2f outer_height=%.2f" % [outer_h, outer_v])
-	_check(outer_h <= expected_px + TOLERANCE_PX,
-		"nothing may be drawn beyond the cell diameter (outer=%.2f expected<=%.2f)" % [outer_h, expected_px + TOLERANCE_PX])
-	_check(outer_v <= expected_px + TOLERANCE_PX,
-		"nothing may be drawn beyond the cell diameter vertically (outer=%.2f expected<=%.2f)" % [outer_v, expected_px + TOLERANCE_PX])
+	print("CellExtentProbe: outer_width=%.2f outer_height=%.2f limit=%.2f" % [outer_h, outer_v, outer_limit])
+	_check(outer_h <= outer_limit,
+		"nothing may be drawn far beyond the cell diameter (outer=%.2f limit=%.2f)" % [outer_h, outer_limit])
+	_check(outer_v <= outer_limit,
+		"nothing may be drawn far beyond the cell diameter vertically (outer=%.2f limit=%.2f)" % [outer_v, outer_limit])
 
 	print("CellExtentProbe: checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)

@@ -1,0 +1,126 @@
+extends SceneTree
+## v0.54.0：分裂「弹开」诊断闸门。
+##
+## 用户观察：Cell Lab 的分裂子代有明显「先分离再弹开」的动态，本项目没有。
+## 这里直接量出来，不靠推断：分裂瞬间与之后每 tick 的中心距，除以两细胞半径之和。
+##   - 比值 0.2  = 出生位置（Cell Lab `d8 = r*0.05*2`，各偏 0.1r）
+##   - 比值 1.0  = 刚好相切
+##   - 比值 1.2  = Cell Lab 黏附连接的静止距离（`r_a + r_b - 0.8*min`）
+## 判据：如果 t=0 之后的前几 tick 里比值单调爬升且没有超过 1.0，就说明「没有弹开」；
+## 弹开意味着比值先冲过 1.0 再回落（或至少接近 1.0）。
+##
+## 用法：console.exe --headless --path <proj> --script res://tools/DivisionKickProbe.gd
+
+const TICKS: int = 24
+const ENERGY: float = 0.3
+const SIM_TICK: int = 200
+
+var failures: int = 0
+var _radius_base: float = 7.0
+
+func _initialize() -> void:
+	await process_frame
+	var glued: Dictionary = await _run_case("glue_on", true)
+	var free: Dictionary = await _run_case("glue_off", false)
+	print("DIV_KICK: glue_on  %s" % [_series_text(glued)])
+	print("DIV_KICK: glue_off %s" % [_series_text(free)])
+	print("DIV_KICK: glue_on  peak=%.3f settle=%.3f" % [
+		float(glued.get("peak", 0.0)), float(glued.get("settle", 0.0))])
+	print("DIV_KICK: glue_off peak=%.3f settle=%.3f" % [
+		float(free.get("peak", 0.0)), float(free.get("settle", 0.0))])
+	# 出生距离必须远小于相切（0.2 倍半径和），否则「弹开」根本没有行程。
+	if float(glued.get("birth", 0.0)) > 0.35:
+		failures += 1
+		print("DIV_KICK: FAIL birth distance too large (%.3f), no room to pop" % float(glued.get("birth", 0.0)))
+	# 之后必须真的分开到接近相切，否则视觉上就是「原地分裂」。
+	if float(glued.get("settle", 0.0)) < 0.90:
+		failures += 1
+		print("DIV_KICK: FAIL daughters never separate (settle=%.3f)" % float(glued.get("settle", 0.0)))
+	print("DIV_KICK: RESULT failures=%d" % failures)
+	quit(0 if failures == 0 else 1)
+
+func _series_text(result: Dictionary) -> String:
+	var series: PackedFloat32Array = result.get("series", PackedFloat32Array()) as PackedFloat32Array
+	var parts: PackedStringArray = PackedStringArray()
+	for i in range(series.size()):
+		parts.append("%.2f" % series[i])
+	return "[" + ", ".join(parts) + "]"
+
+func _run_case(label: String, glue: bool) -> Dictionary:
+	var scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var instance: Node = scene.instantiate()
+	instance.set("create_demo_organism", false)
+	root.add_child(instance)
+	await process_frame
+	var tick_core: Node = instance.get_node("Simulation/TickCore")
+	tick_core.set("running", false)
+	var manager: Node = instance.get_node("Simulation/OrganismManager")
+	var genome_script: Script = load("res://scripts/core/data/Genome.gd") as Script
+	var genome: RefCounted = genome_script.new() as RefCounted
+	genome.set("traits", PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0]))
+	genome.set("flags", int(genome_script.get_script_constant_map()["FLAG_GENE_MODE"]))
+	genome.set("max_cells_per_organism", 8)
+	genome.set("max_connections", 8)
+	var mode: Dictionary = {
+		"name": "probe", "cell_type": 0, "child1_type": 0, "child2_type": 0,
+		"child1_mode": 0, "child2_mode": 0,
+		"child2_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0,
+		"child1_mirror": false, "child2_mirror": false,
+		"make_glue": glue,
+		"division_mass": 0.05, "split_ratio": 0.5, "max_divisions": 0,
+	}
+	genome.call("set_modes", [mode])
+	var org_id: int = int(manager.call("register_zygote", int(genome.call("hash")), 0, -1,
+		genome, Vector2(250.0, 250.0), ENERGY, 0))
+	var result: Dictionary = {"label": label, "birth": 0.0, "peak": 0.0, "settle": 0.0,
+		"series": PackedFloat32Array()}
+	if org_id < 0:
+		failures += 1
+		print("DIV_KICK: FAIL cannot register zygote for %s" % label)
+		instance.queue_free()
+		await process_frame
+		return result
+	_radius_base = maxf(1.0, float(manager.get("cell_radius")))
+	var cells: RefCounted = manager.get("cells")
+	var organisms: RefCounted = manager.get("organisms")
+	var state_map: Dictionary = (load("res://scripts/core/data/OrganismStore.gd") as Script).get_script_constant_map()
+	manager.set("autonomous_division_cooldown", 1)
+	manager.set("_sim_tick", SIM_TICK)
+	(organisms.get("org_state") as PackedByteArray)[org_id] = int(state_map["STATE_MATURE"])
+	cells.call("set_orientation", 0, 0.0)
+	cells.call("set_division_tick", 0, -1)
+	manager.call("_apply_autonomous_lifecycle")
+	if int(cells.call("size")) < 2:
+		failures += 1
+		print("DIV_KICK: FAIL %s did not divide" % label)
+		instance.queue_free()
+		await process_frame
+		return result
+	var series: PackedFloat32Array = PackedFloat32Array()
+	var birth: float = _ratio(cells)
+	series.append(birth)
+	result["birth"] = birth
+	for i in range(TICKS):
+		manager.call("advance_physics_tick", 1.0 / 60.0)
+		if int(cells.call("size")) < 2:
+			break
+		series.append(_ratio(cells))
+	var peak: float = 0.0
+	for value in series:
+		peak = maxf(peak, value)
+	result["series"] = series
+	result["peak"] = peak
+	result["settle"] = series[series.size() - 1] if series.size() > 0 else 0.0
+	instance.queue_free()
+	await process_frame
+	return result
+
+## 中心距 / (r_a + r_b)。1.0 = 相切。
+func _ratio(cells: RefCounted) -> float:
+	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var base: float = maxf(1.0, float(_radius_base))
+	var ra: float = base * clampf(float(cells.call("get_radius_scale", 0)), 0.05, 2.0)
+	var rb: float = base * clampf(float(cells.call("get_radius_scale", 1)), 0.05, 2.0)
+	var denom: float = maxf(0.0001, ra + rb)
+	return Vector2(pos_x[1] - pos_x[0], pos_y[1] - pos_y[0]).length() / denom

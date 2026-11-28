@@ -11,6 +11,8 @@ extends SceneTree
 const SHADER_PATH: String = "res://shaders/cell_membrane.gdshader"
 const PARAM_TEXELS: int = 16
 const CELL_RADIUS: float = 40.0
+## 必须与 CellShaderLayer.CELL_PAD 一致：quad 比细胞大这一圈，轮廓才不会被切。
+const CELL_PAD: float = 1.30
 
 var _failures: int = 0
 var _checks: int = 0
@@ -103,7 +105,7 @@ func _run() -> void:
 	multimesh.instance_count = centers.size()
 	for i in range(centers.size()):
 		var xform: Transform2D = Transform2D(
-			Vector2(CELL_RADIUS * 2.0, 0.0), Vector2(0.0, CELL_RADIUS * 2.0), centers[i]
+			Vector2(CELL_RADIUS * 2.0 * CELL_PAD, 0.0), Vector2(0.0, CELL_RADIUS * 2.0 * CELL_PAD), centers[i]
 		)
 		multimesh.set_instance_transform_2d(i, xform)
 		multimesh.set_instance_custom_data(i, Color(float(i), 0.0, 0.0, 0.0))
@@ -113,6 +115,10 @@ func _run() -> void:
 	material.set_shader_parameter("cell_params", param_texture)
 	material.set_shader_parameter("cell_count", centers.size())
 	material.set_shader_parameter("tex_width", float(centers.size() * PARAM_TEXELS))
+	# 本探针只用一行：cells_per_row = 细胞数，于是所有细胞的 row 都是 0。
+	material.set_shader_parameter("tex_rows", 1.0)
+	material.set_shader_parameter("cells_per_row", float(centers.size()))
+	material.set_shader_parameter("cell_pad", CELL_PAD)
 
 	var layer: MultiMeshInstance2D = MultiMeshInstance2D.new()
 	layer.multimesh = multimesh

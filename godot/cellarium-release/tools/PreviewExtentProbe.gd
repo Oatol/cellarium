@@ -113,5 +113,33 @@ func _run() -> void:
 	_check(max_scale >= half * 0.5,
 		"organism must fill the preview canvas (max screen radius %.2f vs half %.2f)" % [max_scale, half])
 
+	# v0.54.0：分裂预览指示器 = 「分裂面虚线 + 分裂轴箭头」，全部落在细胞圆内。
+	# 旧实现把带编号的子代标记放在 ±(1-ratio)*2.14r，跑到细胞外面去了 —— 那正是
+	# 用户红笔圈出的「①和②在移动」。这里逐 ratio 校验几何。
+	var origin: Vector2 = Vector2(100.0, 80.0)
+	var test_radius: float = 40.0
+	for test_ratio in [0.5, 0.6, 0.75, 0.9]:
+		var geometry: Dictionary = preview.call("split_indicator_geometry", origin,
+			test_radius, Vector2.RIGHT, float(test_ratio))
+		var a: Vector2 = geometry["plane_a"]
+		var b: Vector2 = geometry["plane_b"]
+		var tip: Vector2 = geometry["arrow_tip"]
+		var offset: float = float(geometry["offset"])
+		print("PreviewExtentProbe: ratio=%.2f offset=%.2f chord=(%.2f,%.2f)" % [
+			test_ratio, offset, a.distance_to(origin), b.distance_to(origin)])
+		# 弦的两个端点都在圆上（半径 r），说明虚线正好横跨细胞。
+		_check(absf(a.distance_to(origin) - test_radius) <= 0.01,
+			"split plane endpoint must lie on the membrane (r=%.3f vs %.3f)" % [
+				a.distance_to(origin), test_radius])
+		_check(absf(b.distance_to(origin) - test_radius) <= 0.01,
+			"split plane endpoint must lie on the membrane (r=%.3f vs %.3f)" % [
+				b.distance_to(origin), test_radius])
+		# 偏移量与质量比一一对应，且比例 0.5 时必须过圆心。
+		_check(absf(offset - test_radius * (2.0 * float(test_ratio) - 1.0)) <= 0.01,
+			"split plane offset must encode the mass ratio (offset=%.3f ratio=%.2f)" % [offset, test_ratio])
+		# 箭头尖在膜内侧，不得跑到细胞外。
+		_check(tip.distance_to(origin) <= test_radius,
+			"split arrow must stay inside the cell (%.2f > %.2f)" % [tip.distance_to(origin), test_radius])
+
 	print("PreviewExtentProbe: checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)

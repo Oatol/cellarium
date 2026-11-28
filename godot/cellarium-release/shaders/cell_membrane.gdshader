@@ -20,9 +20,16 @@ const int MAX_ORGANELLES = 5;
 
 uniform sampler2D cell_params : filter_nearest, repeat_disable;
 uniform int cell_count = 1;
-// 纹理实际宽度（texel 数）。纹理按容量分配，可能大于 cell_count * PARAM_TEXELS，
-// 所以 UV 必须用真实宽度算，不能用细胞数反推。
-uniform float tex_width = 16.0;
+// 参数纹理是二维的：每行 tex_width 个 texel、共 tex_rows 行，每细胞占 PARAM_TEXELS 个
+// 连续 texel（cells_per_row = tex_width / PARAM_TEXELS）。
+// v0.54.0：原先用「1 行超宽纹理」，4000 细胞时宽度 = 65536 texel，超过 GL 的
+// 最大纹理尺寸（通常 16384）→ 上传失败 → 采样器绑到默认白纹理 → 细胞全变纯白。
+uniform float tex_width = 2048.0;
+uniform float tex_rows = 1.0;
+uniform float cells_per_row = 128.0;
+// quad 相对细胞直径的放大倍数。shader 把 UV 映射回「1.0 = 细胞半径」，
+// 多出来的这一圈留给轮廓与外发光，否则轮廓会被 quad 直边切掉（画成八边形）。
+uniform float cell_pad = 1.30;
 // 以下都是「半径归一化」后的局部单位（1.0 = 细胞半径）。
 uniform float outline_width = 0.07;
 uniform float inner_ring_radius = 0.62;
@@ -36,8 +43,9 @@ void vertex() {
 }
 
 vec4 fetch4(float cell_index, int offset) {
-	float u = (cell_index * float(PARAM_TEXELS) + float(offset) + 0.5) / tex_width;
-	return texture(cell_params, vec2(u, 0.5));
+	float row = floor(cell_index / cells_per_row);
+	float col = (cell_index - row * cells_per_row) * float(PARAM_TEXELS) + float(offset);
+	return texture(cell_params, vec2((col + 0.5) / tex_width, (row + 0.5) / tex_rows));
 }
 
 // 直线 a-b 把平面分成两侧；保留包含原点的那一侧，返回该侧的半平面距离。
@@ -65,7 +73,9 @@ void over(inout vec3 rgb, inout float alpha, vec4 src) {
 
 void fragment() {
 	float cell_index = floor(v_custom.x + 0.5);
-	vec2 p = (UV - 0.5) * 2.0;
+	// v0.54.0：quad 比细胞大 cell_pad 倍，这里把 UV 折回「1.0 = 细胞半径」，
+	// 于是轮廓/发光的溢出部分仍在 quad 内，不会被直边裁成八边形。
+	vec2 p = (UV - 0.5) * 2.0 * cell_pad;
 
 	// 有符号距离：圆的边界 + 每条接触弦的半平面，取最大值。
 	float sd = length(p) - 1.0;
@@ -77,7 +87,9 @@ void fragment() {
 		sd = max(sd, half_plane(p, a, b));
 	}
 
-	float aa = max(fwidth(sd), 0.0015) * 1.2;
+	// 抗锯齿带宽。上限 0.22 保证 outline_width + aa < cell_pad - 1.0，
+	// 即轮廓外沿永远落在 quad 内（细胞很小、fwidth 很大时也不会再被切）。
+	float aa = min(max(fwidth(sd), 0.0015) * 1.2, 0.22);
 
 	vec4 body_color = fetch4(cell_index, 0);
 	vec4 outline_color = fetch4(cell_index, 1);

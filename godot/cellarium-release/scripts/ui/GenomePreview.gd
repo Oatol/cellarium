@@ -463,89 +463,59 @@ func _on_canvas_draw() -> void:
 	for entry in splits:
 		_draw_split_indicator(entry as Dictionary)
 
+## 分裂预览的纯几何（像素坐标）。**所有点都必须落在细胞圆内** —— 官方版没有外置标记，
+## 那条虚线是「分裂面」本身（弦），不是把两个子代画到外面。
+##   plane_a/plane_b : 虚线弦的两端，长度 = 2*sqrt(r² - offset²)
+##   offset          : 弦到圆心的距离，沿分裂轴；ratio=0.5 时为 0（过圆心）
+##   arrow_tip       : 分裂轴箭头尖，沿 +dir（子代 2 侧）
+func split_indicator_geometry(center: Vector2, radius_px: float, dir: Vector2, ratio: float) -> Dictionary:
+	var perp: Vector2 = Vector2(-dir.y, dir.x)
+	var safe_ratio: float = clampf(ratio, 0.05, 0.95)
+	var offset: float = radius_px * (2.0 * safe_ratio - 1.0)
+	var half_chord: float = sqrt(maxf(0.0, radius_px * radius_px - offset * offset))
+	var plane_center: Vector2 = center + dir * offset
+	return {
+		"center": center,
+		"offset": offset,
+		"plane_a": plane_center - perp * half_chord,
+		"plane_b": plane_center + perp * half_chord,
+		"arrow_tip": center + dir * radius_px * 0.92,
+	}
+
 func _draw_split_indicator(indicator: Dictionary) -> void:
-	# Cell Lab Macro `j4.I()` 逐方法等价：指示的是「当前细胞下一次分裂的子代去向」。
-	#   d4  = 朝向 + (镜像?-1:1)*Gene.d          → 分裂轴
-	#   fMax= max(0.006, q0*0.27)                → 标记半径
-	#   f2  = q0 + 0.42*fMax ; f3 = f2*2
-	#   f4  = (1-ratio)*f3（子代 1 侧）; f5 = ratio*f3（子代 2 侧）
-	# 两个标记到中心的距离比 = 质量比，标记方向 = 分裂角。v0.50.0 额外补一条虚线分裂轴，
-	# 让「角度」和「质量比」在画布上直接可读（Cell Lab 靠标记位置表达，本项目把它画出来）。
+	# 对齐 Cell Lab 官方版（`cell lab官方版分裂预览.mp4` 逐帧确认）：
+	#   - 一条**虚线弦** = 分裂面，垂直于分裂轴，长度 = 该位置的实际弦长（≈ 直径），
+	#     它**不在圆心**：沿分裂轴偏移 `r*(2*ratio1-1)`，于是两侧面积比 = 子代质量比。
+	#   - 一条**实线箭头**从圆心沿分裂轴指向子代 2（+dir），箭头尖接近膜。
+	#   - 圆心一个小圆点。
+	# 官方版没有「①/② 标记」。之前的实现把带编号的标记放在 ±(1-ratio)*2.14r 处，
+	# 那两个点会跑出细胞轮廓，看起来像「标记在移动」而不是「细胞要被切开」。
 	var split_center: Vector2 = _to_screen(indicator.get("pos", Vector2.ZERO))
 	var angle: float = float(indicator.get("angle", 0.0))
 	var dir: Vector2 = Vector2(cos(angle), sin(angle))
 	var perp: Vector2 = Vector2(-dir.y, dir.x)
 	var unit: float = _view_scale * _zoom
-	var world_radius: float = float(indicator.get("radius", 7.0))
-	var f_max: float = maxf(0.006, world_radius * 0.27)
-	var f2: float = world_radius + 0.42 * f_max
-	var f3: float = f2 * 2.0
-	var ratio: float = clampf(float(indicator.get("ratio", 0.5)), 0.1, 0.9)
-	var d_child1: float = (1.0 - ratio) * f3
-	var d_child2: float = ratio * f3
-	var child1_slot: int = clampi(int(indicator.get("child1_mode", 0)), 0, 7)
-	var child2_slot: int = clampi(int(indicator.get("child2_mode", 1)), 0, 7)
-	var is_zygote: bool = bool(indicator.get("zygote", false))
-	# 子代 2 = 分裂产生的新细胞，落在 +dir 侧（与 `divide_cell` 把 child_index 放在
-	# `origin + split_dir*half` 一致）；母细胞留在 −dir 侧。标记到中心的距离 ∝ 对方的质量份额。
-	var p_child1: Vector2 = split_center - dir * d_child1 * unit
-	var p_child2: Vector2 = split_center + dir * d_child2 * unit
-	var child1_color: Color = _slot_color(child1_slot, 0)
-	var child2_color: Color = _slot_color(child2_slot, 1)
-	var dot_radius_px: float = maxf(2.0, f_max * unit)
-	# 分裂面：过细胞中心、**垂直于**分裂轴的虚线，覆盖整个细胞 —— 对应视频里那条
-	# 穿过细胞的虚线（细胞在这里被切开）。沿轴方向由下面的实线箭头表达。
-	var plane_half: float = maxf(2.0, world_radius * 1.15 * unit)
-	var plane_color: Color = Color(0.95, 0.88, 0.45, 0.85)
-	_canvas.draw_dashed_line(split_center - perp * plane_half, split_center + perp * plane_half,
-		plane_color, maxf(1.0, 1.2 * unit), maxf(2.0, 2.0 * unit), true, true)
-	# 分裂轴：从中心沿 +dir 指向子代 2 的实线箭头（视频里箭头指向新细胞一侧）。
-	var axis_color: Color = Color(0.95, 0.88, 0.45, 0.95)
-	var arrow_width: float = maxf(1.0, 1.2 * unit)
-	_canvas.draw_line(split_center, p_child2, axis_color, arrow_width, true)
-	var head: float = maxf(2.5, 0.30 * f_max * unit)
-	var head_left: Vector2 = p_child2 - dir * head + perp * head * 0.55
-	var head_right: Vector2 = p_child2 - dir * head - perp * head * 0.55
-	_canvas.draw_colored_polygon(PackedVector2Array([p_child2, head_left, head_right]), axis_color)
-	_draw_split_marker(p_child1, dot_radius_px, child1_color, 1)
-	_draw_split_marker(p_child2, dot_radius_px, child2_color, 2)
-	if is_zygote:
-		# 合子四条去向：第二分裂轴取 Gene.B（本项目 `split_angle2` 的第二轴语义），
-		# 比例取 ratio2。第三/第四槽未来加入时自动生效。
-		var gene: Dictionary = _world.get_gene(clampi(int(indicator.get("gene_slot", 0)), 0, 7)) if _world != null else {}
-		var axis2: float = TAU * clampf(float(gene.get("split_angle2", 0.0)), 0.0, 1.0)
-		var dir2: Vector2 = Vector2(cos(axis2), sin(axis2))
-		var f10: float = 1.5 * f_max
-		var slots: Array[int] = [
-			child1_slot, child2_slot,
-			clampi(int(gene.get("child3_mode", child1_slot)), 0, 7),
-			clampi(int(gene.get("child4_mode", child2_slot)), 0, 7),
-		]
-		for k in range(4):
-			var gcol: Color = _slot_color(slots[k], k % 2)
-			var sign: float = 1.0 if k % 2 == 0 else -1.0
-			var dist: float = (1.0 - ratio) * f10 if k < 2 else ratio * f10
-			var pp: Vector2 = split_center + dir2 * dist * unit * sign
-			_canvas.draw_circle(pp, dot_radius_px * 0.8, Color(gcol.r, gcol.g, gcol.b, 0.85))
-
-## Cell Lab `H()`：带编号的子代标记，颜色取该子代目标 Gene 槽的 RGB。
-func _draw_split_marker(center: Vector2, radius: float, color: Color, index: int) -> void:
-	_canvas.draw_circle(center, radius, Color(color.r, color.g, color.b, 0.9))
-	_canvas.draw_arc(center, radius, 0.0, TAU, 16, Color(0.05, 0.08, 0.09, 0.9), 1.0, true)
-	var font: Font = ThemeDB.fallback_font
-	if font == null:
-		return
-	var text: String = str(index)
-	var font_size: int = maxi(7, int(radius * 1.5))
-	var width: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	_canvas.draw_string(font, center + Vector2(-width * 0.5, font_size * 0.35), text,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.05, 0.08, 0.09, 0.95))
-
-func _slot_color(slot: int, fallback: int) -> Color:
-	var gene: Dictionary = _world.get_gene(slot) if _world != null else {}
-	if gene.is_empty():
-		return (VISUALS.call("role_color", fallback) as Color)
-	return Color(float(gene.get("color_r", 0.36)), float(gene.get("color_g", 0.88)), float(gene.get("color_b", 0.75)), 1.0)
+	var world_radius: float = maxf(0.001, float(indicator.get("radius", 7.0)))
+	var ratio: float = clampf(float(indicator.get("ratio", 0.5)), 0.05, 0.95)
+	var radius_px: float = world_radius * unit
+	var geometry: Dictionary = split_indicator_geometry(split_center, radius_px, dir, ratio)
+	var plane_color: Color = Color(0.06, 0.07, 0.08, 0.95)
+	var plane_width: float = maxf(1.0, 0.09 * radius_px)
+	_canvas.draw_dashed_line(geometry["plane_a"], geometry["plane_b"], plane_color, plane_width,
+		maxf(2.0, 0.20 * radius_px), true, true)
+	# 分裂轴箭头：圆心 → 子代 2 侧，尖端停在膜内侧一点。
+	var axis_color: Color = Color(0.06, 0.07, 0.08, 0.95)
+	var tip: Vector2 = geometry["arrow_tip"]
+	var shaft_width: float = maxf(1.0, 0.10 * radius_px)
+	_canvas.draw_line(split_center, tip, axis_color, shaft_width, true)
+	var head_len: float = maxf(2.0, 0.28 * radius_px)
+	var head_half: float = head_len * 0.42
+	_canvas.draw_colored_polygon(PackedVector2Array([
+		tip,
+		tip - dir * head_len + perp * head_half,
+		tip - dir * head_len - perp * head_half,
+	]), axis_color)
+	_canvas.draw_circle(split_center, maxf(1.5, 0.10 * radius_px), axis_color)
 
 ## Cell Lab a(FFFF)/d(int) 复刻：物理与渲染共享同一组圆-圆相交弦端点。
 func _draw_membrane(cell: Dictionary, screen_pos: Vector2, radius: float, world_radius: float,
