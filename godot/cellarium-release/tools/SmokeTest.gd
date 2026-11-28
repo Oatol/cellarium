@@ -70,6 +70,10 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/LinkDeriveProbe.gd",
 	# v0.52.2：分裂轴与「分裂后朝向」解耦的几何闸门（位置只由分裂轴决定）。
 	"res://tools/SplitAxisProbe.gd",
+	# v0.53.0：细胞 quad 尺寸闸门（渲染直径必须等于物理直径且横竖一致）。
+	"res://tools/CellExtentProbe.gd",
+	# v0.53.0：基因组预览画布闸门（个体铺满画布且不溢出）。
+	"res://tools/PreviewExtentProbe.gd",
 	"res://tools/BehaviorSignalParityProbe.gd",
 	"res://tools/RenderCacheParityProbe.gd",
 	"res://tools/CollectInputsGridParityProbe.gd",
@@ -244,6 +248,8 @@ func _initialize() -> void:
 	if not await _check_v0141_energy_flow_diagnostics():
 		failures += 1
 	if not await _check_v0141_glue_link():
+		failures += 1
+	if not await _check_v0530_glue_is_only_make_glue():
 		failures += 1
 	if not await _check_v0150_gene_save_roundtrip():
 		failures += 1
@@ -2732,8 +2738,6 @@ func _check_multicellular_cooperation() -> bool:
 	for mode_variant in gs.call("demo_modes"):
 		var mode: Dictionary = (mode_variant as Dictionary).duplicate(true)
 		mode["make_glue"] = true
-		mode["child1_glue"] = true
-		mode["child2_glue"] = true
 		mode["max_connections"] = 8
 		demo_modes_fixed.append(mode)
 	demo_genome.call("set_modes", demo_modes_fixed)
@@ -3993,6 +3997,54 @@ func _check_v0141_glue_link() -> bool:
 	print("SmokeTest: OK v0.14.1 glue links child without LINK instruction")
 	return true
 
+## v0.53.0：基因模式（modes）路径的黏附判据必须只有 `make_glue` 一个。
+## 回归点：v0.52 之前 `glue = make_glue or child1_glue or child2_glue`，而
+## `default_mode` 把 child1_glue/child2_glue 写成 true —— 取消勾选「生成黏附素」
+## 后子代仍然相连。Macro 版 `SimulationWorld` 分裂末尾只有
+## `if (motherGene.E && 20 > cell.l && 20 > cell2.l)` 一条路径，没有按子代区分的开关。
+func _check_v0530_glue_is_only_make_glue() -> bool:
+	var scene: PackedScene = load("res://scenes/main.tscn") as PackedScene
+	var genome_script: Script = load("res://scripts/core/data/Genome.gd") as Script
+	# 默认模式必须不带任何「子代保留黏附素」的隐含开关。
+	var default_mode: Dictionary = genome_script.call("default_mode", 0)
+	if bool(default_mode.get("child1_glue", false)) or bool(default_mode.get("child2_glue", false)):
+		push_error("SmokeTest: default_mode must not carry child1_glue / child2_glue")
+		return false
+	if default_mode.has("child1_glue") or default_mode.has("child2_glue") or default_mode.has("min_connections"):
+		push_error("SmokeTest: default_mode still exposes removed adhesin fields")
+		return false
+	for glue_on in [false, true]:
+		var instance: Node = scene.instantiate()
+		instance.set("create_demo_organism", false)
+		root.add_child(instance)
+		await process_frame
+		var context: Dictionary = _v0180_prepare_manager(instance)
+		var manager: Node = context["manager"]
+		var cells: RefCounted = context["cells"]
+		var genome: RefCounted = _v0180_mode_genome(genome_script, -1, -1, -1, glue_on)
+		var base: int = int(cells.call("size"))
+		var org_id: int = int(manager.call("register_zygote", 91, 91, -1, genome, Vector2(250, 250), 1.5, 0))
+		if org_id < 0:
+			push_error("SmokeTest: v0.53.0 zygote failed (glue=%s)" % str(glue_on))
+			instance.queue_free(); return false
+		for _step in range(30):
+			_v0180_feed_energy(cells, 2.0, org_id)
+			manager.call("advance_physics_tick", 1.0 / 60.0)
+		var grown: int = int(cells.call("size")) - base
+		var link_count: int = (cells.get("link_cell_a") as PackedInt32Array).size()
+		if grown < 2:
+			push_error("SmokeTest: v0.53.0 genome must divide (glue=%s grew=%d)" % [str(glue_on), grown])
+			instance.queue_free(); return false
+		if glue_on and link_count < 1:
+			push_error("SmokeTest: make_glue on must create parent-child links (grew=%d links=%d)" % [grown, link_count])
+			instance.queue_free(); return false
+		if not glue_on and link_count != 0:
+			push_error("SmokeTest: make_glue off must create no links at all (grew=%d links=%d)" % [grown, link_count])
+			instance.queue_free(); return false
+		instance.queue_free()
+	print("SmokeTest: OK v0.53.0 make_glue is the only adhesin switch")
+	return true
+
 ## v0.16.0：Macro 表型字段写入 Genome、改变基因模式 hash、预览可见；旧模式 hash 不变。
 func _check_v0160_macro_editor_fields() -> bool:
 	var dev_scene: PackedScene = load("res://scenes/ui/DevEditorPanel.tscn") as PackedScene
@@ -4007,14 +4059,12 @@ func _check_v0160_macro_editor_fields() -> bool:
 	dev.call("_on_macro_value_changed", 1.5, "cell_size")
 	dev.call("_on_macro_value_changed", 0.8, "stiffness")
 	dev.call("_on_macro_value_changed", 0.9, "nutrition_priority")
-	dev.call("_on_macro_value_changed", 2.0, "min_connections")
 	dev.call("_on_macro_value_changed", 0.1, "color_r")
 	dev.call("_on_macro_value_changed", 0.2, "color_g")
 	dev.call("_on_macro_value_changed", 0.3, "color_b")
 	if absf(float(draft_ref.get("cell_size")) - 1.5) > 0.001 \
 		or absf(float(draft_ref.get("cell_stiffness")) - 0.8) > 0.001 \
 		or absf(float(draft_ref.get("nutrition_priority")) - 0.9) > 0.001 \
-		or int(draft_ref.get("min_connections")) != 2 \
 		or absf(float(draft_ref.get("color_r")) - 0.1) > 0.001 \
 		or absf(float(draft_ref.get("color_b")) - 0.3) > 0.001:
 		push_error("SmokeTest: v0.16.0 macro fields did not reach Genome draft")
@@ -4085,7 +4135,6 @@ func _check_v0160_runtime_phenotype() -> bool:
 	genome.set("cell_stiffness", 0.8)
 	genome.set("nutrition_priority", 0.9)
 	genome.set("max_connections", 4)
-	genome.set("min_connections", 2)
 	genome.set("color_r", 0.1)
 	genome.set("color_g", 0.2)
 	genome.set("color_b", 0.3)
@@ -4409,7 +4458,6 @@ static func _v0180_mode_genome(script: Script, cell_cap: int, telomere: int, lin
 		"name": "M1_Band", "cell_type": 0,
 		"child1_type": 0, "child2_type": 0,
 		"child1_mode": 0, "child2_mode": 0,
-		"child1_glue": glue, "child2_glue": glue,
 		"make_glue": glue,
 		"division_mass": 0.05, "max_divisions": 8,
 		"link_division_limit": link_limit, "telomere": telomere,

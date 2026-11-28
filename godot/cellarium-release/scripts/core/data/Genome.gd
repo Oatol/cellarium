@@ -40,11 +40,11 @@ const GLOBAL_CELL_CAPACITY: int = 8000
 const MODE_FIELD_KEYS: Array[String] = [
 	"name", "cell_type", "make_glue", "stay_alive", "initial",
 	"child1_type", "child2_type", "child1_mode", "child2_mode",
-	"child1_glue", "child2_glue", "child1_mirror", "child2_mirror",
+	"child1_mirror", "child2_mirror",
 	"child1_angle", "child2_angle", "division_mass", "invert_split_mass",
 	"split_ratio", "max_divisions", "split_angle", "split_angle2", "ratio", "ratio2",
 	"nutrition_priority", "transfer_rate", "cell_stiffness", "cell_size",
-	"max_connections", "min_connections", "color_r", "color_g", "color_b",
+	"max_connections", "color_r", "color_g", "color_b",
 	"adhesion_strength", "adhesion_length", "adhesion_stretch",
 	"link_division_limit", "telomere",
 ]
@@ -73,8 +73,6 @@ static func default_mode(index: int = 0) -> Dictionary:
 	base["child2_type"] = 4
 	base["child1_mode"] = 0
 	base["child2_mode"] = 0
-	base["child1_glue"] = true
-	base["child2_glue"] = true
 	base["make_glue"] = true
 	base["division_mass"] = 0.05
 	base["max_divisions"] = MAX_GENE_DIVISIONS
@@ -133,11 +131,9 @@ static func normalized_mode(value: Variant, index: int = 0) -> Dictionary:
 	result["child2_type"] = clampi(int(source.get("child2_type", 2)), 0, 255)
 	result["child1_mode"] = clampi(int(source.get("child1_mode", 0)), 0, MAX_GENOME_MODES - 1)
 	result["child2_mode"] = clampi(int(source.get("child2_mode", 0)), 0, MAX_GENOME_MODES - 1)
-	# v0.50.0：Cell Lab 只有 Gene.l（make_glue）一个黏附开关，由母细胞基因决定分裂时
-	# 母子是否新建 Link。child1_glue / child2_glue 是本项目版本化追加的**额外**开关，
-	# 缺省必须为 false —— 原先缺省 true 会让「生成黏附素」未勾选时仍然静默建连。
-	result["child1_glue"] = bool(source.get("child1_glue", false))
-	result["child2_glue"] = bool(source.get("child2_glue", false))
+	# v0.53.0：黏附只有 Cell Lab `Gene.l`（make_glue）一个开关。原先版本化追加的
+	# child1_glue / child2_glue 在 Cell Lab 无对应物，已删除 —— 它们让「生成黏附素」
+	# 未勾选时仍能建连，属于本项目自造语义。
 	result["child1_mirror"] = bool(source.get("child1_mirror", false))
 	result["child2_mirror"] = bool(source.get("child2_mirror", false))
 	for key in ["child1_angle", "child2_angle", "split_angle", "split_angle2", "ratio", "ratio2",
@@ -163,7 +159,6 @@ static func normalized_mode(value: Variant, index: int = 0) -> Dictionary:
 	result["transfer_rate"] = clampf(float(source.get("transfer_rate", DEFAULT_TRANSFER_RATE)), 0.0, 1.0)
 	result["cell_size"] = clampf(float(source.get("cell_size", 1.0)), 0.5, 2.0)
 	result["max_connections"] = clampi(int(source.get("max_connections", 4)), 0, 16)
-	result["min_connections"] = clampi(int(source.get("min_connections", 0)), 0, result["max_connections"])
 	for key in ["adhesion_strength", "adhesion_length", "adhesion_stretch"]:
 		result[key] = clampf(float(source.get(key, 0.0)), 0.0, 1.0)
 	# v0.18.0：旧模式缺字段时保持旧行为（不抑制分裂、端粒无限）。
@@ -201,7 +196,6 @@ var nutrition_priority: float = 0.5
 var cell_stiffness: float = 0.5
 var cell_size: float = 1.0
 var max_connections: int = 4
-var min_connections: int = 0
 var color_r: float = 0.36
 var color_g: float = 0.88
 var color_b: float = 0.75
@@ -258,7 +252,6 @@ static func distance(a: RefCounted, b: RefCounted) -> float:
 		program_distance += absi(int(round(float(a.get("nutrition_priority")) * 10.0)) - int(round(float(b.get("nutrition_priority")) * 10.0)))
 		program_distance += absi(int(round(float(a.get("cell_size")) * 10.0)) - int(round(float(b.get("cell_size")) * 10.0)))
 		program_distance += absi(int(a.get("max_connections")) - int(b.get("max_connections")))
-		program_distance += absi(int(a.get("min_connections")) - int(b.get("min_connections")))
 		# v0.17.0：模式数量与逐模式类型/子代模式差异参与物种判定；旧空 modes 不加分。
 		var raw_modes_a: Variant = a.get("modes")
 		var raw_modes_b: Variant = b.get("modes")
@@ -314,9 +307,7 @@ func is_valid() -> bool:
 		return false
 	if cell_size < 0.5 or cell_size > 2.0:
 		return false
-	if max_connections < 0 or max_connections > 16 or min_connections < 0 or min_connections > 16:
-		return false
-	if min_connections > max_connections:
+	if max_connections < 0 or max_connections > 16:
 		return false
 	if modes.size() > MAX_GENOME_MODES:
 		return false
@@ -328,7 +319,7 @@ func is_valid() -> bool:
 		if not modes[i] is Dictionary:
 			return false
 		var normalized: Dictionary = normalized_mode(modes[i], i)
-		if int(normalized.get("min_connections")) > int(normalized.get("max_connections")):
+		if int(normalized.get("cell_type")) < 0:
 			return false
 	return true
 
@@ -397,7 +388,7 @@ func hash() -> int:
 			int(round(nutrition_priority * 1000000.0)),
 			int(round(cell_stiffness * 1000000.0)),
 			int(round(cell_size * 1000000.0)),
-			max_connections, min_connections,
+			max_connections,
 			int(round(clampf(color_r, 0.0, 1.0) * 255.0)),
 			int(round(clampf(color_g, 0.0, 1.0) * 255.0)),
 			int(round(clampf(color_b, 0.0, 1.0) * 255.0)),
@@ -458,7 +449,6 @@ func duplicate_genome() -> RefCounted:
 	copy.set("cell_stiffness", cell_stiffness)
 	copy.set("cell_size", cell_size)
 	copy.set("max_connections", max_connections)
-	copy.set("min_connections", min_connections)
 	copy.set("color_r", color_r)
 	copy.set("color_g", color_g)
 	copy.set("color_b", color_b)

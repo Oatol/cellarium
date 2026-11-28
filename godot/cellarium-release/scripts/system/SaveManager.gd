@@ -107,7 +107,6 @@ static func capture(org_manager: Node, env_manager: Node, tick_core: Node) -> Di
 			"cell_stiffness": float(genome.get("cell_stiffness")),
 			"cell_size": float(genome.get("cell_size")),
 			"max_connections": int(genome.get("max_connections")),
-			"min_connections": int(genome.get("min_connections")),
 			"color_r": float(genome.get("color_r")),
 			"color_g": float(genome.get("color_g")),
 			"color_b": float(genome.get("color_b")),
@@ -339,7 +338,6 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 		genome.set("cell_stiffness", clampf(float(record.get("cell_stiffness", 0.5)), 0.0, 1.0))
 		genome.set("cell_size", clampf(float(record.get("cell_size", 1.0)), 0.5, 2.0))
 		genome.set("max_connections", clampi(int(record.get("max_connections", 4)), 0, 16))
-		genome.set("min_connections", clampi(int(record.get("min_connections", 0)), 0, 16))
 		genome.set("color_r", clampf(float(record.get("color_r", 0.36)), 0.0, 1.0))
 		genome.set("color_g", clampf(float(record.get("color_g", 0.88)), 0.0, 1.0))
 		genome.set("color_b", clampf(float(record.get("color_b", 0.75)), 0.0, 1.0))

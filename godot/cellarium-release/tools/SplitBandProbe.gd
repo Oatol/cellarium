@@ -77,7 +77,7 @@ func _run_case(label: String, make_glue: bool, child2_angle: float, chain: bool,
 		"name": "M1", "cell_type": 0,
 		"child1_mode": 1 if chain else 0, "child2_mode": 0,
 		"make_glue": make_glue,
-		"child1_glue": false, "child2_glue": false,
+		
 		"child1_angle": 0.0, "child2_angle": child2_angle,
 		"split_angle": 0.0, "split_angle2": 0.0,
 		"division_mass": 0.05, "max_divisions": 8,

@@ -1035,11 +1035,11 @@ func _apply_autonomous_lifecycle() -> void:
 			ratio = clampf(float(mode_data.get("split_ratio", 0.5)), 0.05, 0.95)
 			if bool(mode_data.get("invert_split_mass", false)):
 				ratio = 1.0 - ratio
-			# v0.50.0：黏附以 Gene.l（生成黏附素）为准。child1_glue / child2_glue 是
-			# 版本化追加的额外开关，缺省 false，不再参与默认建连。
-			glue = bool(mode_data.get("make_glue", true)) \
-				or bool(mode_data.get("child1_glue", false)) \
-				or bool(mode_data.get("child2_glue", false))
+			# v0.53.0：黏附唯一判据 = Cell Lab `Gene.l`（生成黏附素 / make_glue）。
+			# Macro 版建连代码（SimulationWorld，分裂末尾）为：
+			#   if (motherGene.E && 20 > cell.l && 20 > cell2.l) { 新建 AdhesinLink }
+			# 只有母细胞当前基因这一个布尔，没有任何按子代区分的开关，也没有补连逻辑。
+			glue = bool(mode_data.get("make_glue", true))
 			# 子代模式槽在 divide_cell 之后确定：母细胞索引切到 Gene.i，新细胞切到 Gene.j。
 			candidate["child1_mode"] = gene_i
 			candidate["child2_mode"] = gene_j
@@ -1114,7 +1114,9 @@ func _apply_autonomous_lifecycle() -> void:
 			continue
 
 		# v0.14.1：成熟后的自主分裂同样遵守黏附素语义，亲子自动建连。
-		# v0.16.0/v0.17.0：受当前模式 max_connections 上限约束；min_connections 为追加软补连。
+		# v0.16.0：受当前模式 max_connections 上限约束。
+		# v0.53.0：删除 min_connections 软补连 —— Cell Lab 没有对应机制，它会在
+		# 「生成黏附素」未勾选时凭空补出连接，正是本次报告的 bug。
 		var rest_length: float = maxf(division_separation, cell_radius * 2.0 * radius_scale)
 		# v0.52.1：建连时把「超出 Cell Lab 静止基准的分离量」存成偏移，之后静止长度
 		# 每 tick 由当前半径派生（`derive_link_rest_lengths`）。亲子此刻半径同倍率。
@@ -1122,8 +1124,6 @@ func _apply_autonomous_lifecycle() -> void:
 			cell_radius * radius_scale, cell_radius * radius_scale)
 		if glue and _can_add_link(genome, cell_index, child_index):
 			cells.call("link_cells", cell_index, child_index, rest_length, NAN, rest_base)
-		if gene_mode:
-			_apply_min_connections(genome, org_id, child_index, rest_length, rest_base)
 		# v0.18.0：端粒按细胞谱系递减，归零时母子同死（Cell Lab Gene.B[6]）。
 		if gene_mode:
 			var parent_telomere: int = int(cells.call("decrement_telomere", cell_index))
@@ -1397,7 +1397,6 @@ func _apply_gene_payload(genome: RefCounted, payload: Variant) -> void:
 	genome.set("cell_stiffness", clampf(float(gene.get("cell_stiffness", genome.get("cell_stiffness"))), 0.0, 1.0))
 	genome.set("cell_size", clampf(float(gene.get("cell_size", genome.get("cell_size"))), 0.5, 2.0))
 	genome.set("max_connections", clampi(int(gene.get("max_connections", genome.get("max_connections"))), 0, 16))
-	genome.set("min_connections", clampi(int(gene.get("min_connections", genome.get("min_connections"))), 0, 16))
 	genome.set("color_r", clampf(float(gene.get("color_r", genome.get("color_r"))), 0.0, 1.0))
 	genome.set("color_g", clampf(float(gene.get("color_g", genome.get("color_g"))), 0.0, 1.0))
 	genome.set("color_b", clampf(float(gene.get("color_b", genome.get("color_b"))), 0.0, 1.0))
@@ -1408,28 +1407,8 @@ func _apply_gene_payload(genome: RefCounted, payload: Variant) -> void:
 		genome.call("set_modes", gene.get("modes"))
 
 ## v0.16.0：最小连接数是本项目追加的软约束（Cell Lab 未证实独立控件）。
-## 分裂后按 cell index 升序扫描同个体细胞，确定性补连到 min_connections；仍受上限约束。
-## v0.52.1：`rest_base` 是 Cell Lab 静止基准，`link_cells` 用它把 `rest_length` 折算成偏移。
-func _apply_min_connections(genome: RefCounted, org_id: int, cell_index: int, rest_length: float, rest_base: float = NAN) -> void:
-	var mode: Dictionary = _mode_for_cell(genome, cell_index)
-	var fallback_target: int = int(genome.get("min_connections"))
-	var target: int = clampi(int(mode.get("min_connections", fallback_target)), 0, 16)
-	if target <= 0 or cell_index < 0:
-		return
-	var link_counts: PackedByteArray = cells.get("cell_link_count")
-	if cell_index >= link_counts.size() or int(link_counts[cell_index]) >= target:
-		return
-	var alive: PackedByteArray = cells.get("cell_alive")
-	var org_ids: PackedInt32Array = cells.get("cell_org_id")
-	for peer_index in range(alive.size()):
-		if peer_index == cell_index or alive[peer_index] == 0 or org_ids[peer_index] != org_id:
-			continue
-		if not _can_add_link(genome, cell_index, peer_index):
-			continue
-		if bool(cells.call("link_cells", cell_index, peer_index, rest_length, NAN, rest_base)):
-			link_counts = cells.get("cell_link_count")
-			if cell_index >= link_counts.size() or int(link_counts[cell_index]) >= target:
-				return
+## v0.53.0：已删除 —— 核对 Macro 版 `SimulationWorld` 分裂末尾，建连只有
+## `if (motherGene.E && 20 > cell.l && 20 > cell2.l)` 一条路径，不存在补连到某个下限的逻辑。
 func _apply_cell_phenotype(genome: RefCounted, cell_index: int) -> void:
 	if genome == null or not bool(GENOME_SCRIPT.call("is_gene_mode", genome)):
 		return

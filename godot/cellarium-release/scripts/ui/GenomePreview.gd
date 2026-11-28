@@ -20,7 +20,10 @@ const PREVIEW_WORLD: Script = preload("res://scripts/core/data/PreviewWorld.gd")
 const CHORDS: RefCounted = preload("res://scripts/rendering/CellContactChords.gd")
 
 const MAX_DIVISION_EVENTS: int = 8   # 里程碑快照上限（供只读 API/回归；不影响连续渲染）
-const VIEW_SCALE_MAX: float = 2.4
+## v0.53.0：原先上限 2.4 会把「装得下的个体」钉在 2.4×，单细胞只画到画布的 14%，
+## 看起来就是「细胞 canvas 尺寸不对」。Cell Lab 的预览是把个体铺满画布，
+## 所以这里只保留一个防极端的分母下限，缩放由「适配画布」决定。
+const VIEW_SCALE_MAX: float = 64.0
 const VIEW_SCALE_MIN: float = 0.12
 const VIEW_MARGIN_PX: float = 12.0
 ## 默认草案 division_mass=1.0 超出真实能量上限，永远不会分裂；空跑到 4000 tick 会卡死。
@@ -67,6 +70,9 @@ func _ready() -> void:
 		_timeline.value_changed.connect(_on_timeline_changed)
 	if _canvas != null:
 		_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+		# v0.53.0：画布必须裁剪。Control 默认不裁剪子绘制，视图缩放没适配好时
+		# 细胞会溢出到时间轴与说明文字上 —— 那正是「canvas 尺寸截取不对」的可见形态。
+		_canvas.clip_contents = true
 		if not _canvas.is_connected("draw", Callable(self, "_on_canvas_draw")):
 			_canvas.draw.connect(_on_canvas_draw)
 		if not _canvas.is_connected("gui_input", Callable(self, "_on_canvas_gui_input")):
@@ -82,7 +88,7 @@ func set_program(program: Array, macro_draft: Dictionary = {}, gene_mode: bool =
 		signature += "|" + str(macro_draft.get("max_divisions", 3)) + "|" + str(macro_draft.get("make_glue", false))
 		signature += "|" + str(macro_draft.get("nutrition_priority", 0.5)) + "|" + str(macro_draft.get("stiffness", 0.5))
 		signature += "|" + str(macro_draft.get("cell_size", 1.0)) + "|" + str(macro_draft.get("max_connections", 4))
-		signature += "|" + str(macro_draft.get("min_connections", 0)) + "|" + str(macro_draft.get("color_r", 0.36))
+		signature += "|" + str(macro_draft.get("color_r", 0.36))
 		signature += "|" + str(macro_draft.get("color_g", 0.88)) + "|" + str(macro_draft.get("color_b", 0.75))
 		for child_index in range(1, 5):
 			signature += "|" + str(macro_draft.get("child%d" % child_index, 0)) + ":" + str(macro_draft.get("child%d_angle" % child_index, 0.0))
@@ -480,19 +486,27 @@ func _draw_split_indicator(indicator: Dictionary) -> void:
 	var child1_slot: int = clampi(int(indicator.get("child1_mode", 0)), 0, 7)
 	var child2_slot: int = clampi(int(indicator.get("child2_mode", 1)), 0, 7)
 	var is_zygote: bool = bool(indicator.get("zygote", false))
-	var p_child1: Vector2 = split_center + dir * d_child1 * unit
-	var p_child2: Vector2 = split_center - dir * d_child2 * unit
+	# 子代 2 = 分裂产生的新细胞，落在 +dir 侧（与 `divide_cell` 把 child_index 放在
+	# `origin + split_dir*half` 一致）；母细胞留在 −dir 侧。标记到中心的距离 ∝ 对方的质量份额。
+	var p_child1: Vector2 = split_center - dir * d_child1 * unit
+	var p_child2: Vector2 = split_center + dir * d_child2 * unit
 	var child1_color: Color = _slot_color(child1_slot, 0)
 	var child2_color: Color = _slot_color(child2_slot, 1)
 	var dot_radius_px: float = maxf(2.0, f_max * unit)
-	# 虚线分裂轴：从子代 2 标记穿过细胞中心到子代 1 标记，长度比即质量比。
-	var axis_color: Color = Color(0.95, 0.88, 0.45, 0.85)
-	_canvas.draw_dashed_line(p_child2, p_child1, axis_color, maxf(1.0, 1.2 * unit),
-		maxf(2.0, 2.0 * unit), true, true)
-	# 分裂面：过中心垂直于分裂轴的短线，提示「细胞在这里被切开」。
-	var plane_half: float = maxf(2.0, 0.35 * f_max * unit)
-	_canvas.draw_line(split_center - perp * plane_half, split_center + perp * plane_half,
-		Color(axis_color.r, axis_color.g, axis_color.b, 0.6), maxf(1.0, 1.0 * unit), true)
+	# 分裂面：过细胞中心、**垂直于**分裂轴的虚线，覆盖整个细胞 —— 对应视频里那条
+	# 穿过细胞的虚线（细胞在这里被切开）。沿轴方向由下面的实线箭头表达。
+	var plane_half: float = maxf(2.0, world_radius * 1.15 * unit)
+	var plane_color: Color = Color(0.95, 0.88, 0.45, 0.85)
+	_canvas.draw_dashed_line(split_center - perp * plane_half, split_center + perp * plane_half,
+		plane_color, maxf(1.0, 1.2 * unit), maxf(2.0, 2.0 * unit), true, true)
+	# 分裂轴：从中心沿 +dir 指向子代 2 的实线箭头（视频里箭头指向新细胞一侧）。
+	var axis_color: Color = Color(0.95, 0.88, 0.45, 0.95)
+	var arrow_width: float = maxf(1.0, 1.2 * unit)
+	_canvas.draw_line(split_center, p_child2, axis_color, arrow_width, true)
+	var head: float = maxf(2.5, 0.30 * f_max * unit)
+	var head_left: Vector2 = p_child2 - dir * head + perp * head * 0.55
+	var head_right: Vector2 = p_child2 - dir * head - perp * head * 0.55
+	_canvas.draw_colored_polygon(PackedVector2Array([p_child2, head_left, head_right]), axis_color)
 	_draw_split_marker(p_child1, dot_radius_px, child1_color, 1)
 	_draw_split_marker(p_child2, dot_radius_px, child2_color, 2)
 	if is_zygote:

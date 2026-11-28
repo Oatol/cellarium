@@ -839,7 +839,6 @@ func world_action(world_position: Vector2, drag_delta: Vector2 = Vector2.ZERO) -
 			"cell_stiffness": float(_draft_genome.get("cell_stiffness")),
 			"cell_size": float(_draft_genome.get("cell_size")),
 			"max_connections": int(_draft_genome.get("max_connections")),
-			"min_connections": int(_draft_genome.get("min_connections")),
 			"color_r": float(_draft_genome.get("color_r")),
 			"color_g": float(_draft_genome.get("color_g")),
 			"color_b": float(_draft_genome.get("color_b")),

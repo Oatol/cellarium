@@ -59,3 +59,6 @@ godot/cellarium-release/addons/*/bin/
 
 # Third-party reference source (BSD-3, chrxh/alien): local analysis only, never publish
 analysis/alien_src/
+
+# User-provided Cell Lab Macro reference screenshots/video (local only)
+celllabshot/

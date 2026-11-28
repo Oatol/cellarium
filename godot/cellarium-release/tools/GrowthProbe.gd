@@ -43,7 +43,7 @@ func _initialize() -> void:
 		"name": "M1", "cell_type": 4,
 		"child1_type": 4, "child2_type": 4,
 		"child1_mode": 0, "child2_mode": 0,
-		"child1_glue": false, "child2_glue": false, "make_glue": false,
+		"make_glue": false,
 		"division_mass": 0.05, "max_divisions": 8,
 		"link_division_limit": -1, "telomere": -1,
 		"cell_size": 1.0, "split_ratio": 0.5, "transfer_rate": 0.0,

@@ -32,11 +32,11 @@ const RESPIRATION: Array[String] = ["兼性", "好氧", "厌氧"]
 const MACRO_FIELD_KEYS: Array[String] = [
 	"cell_type", "make_glue", "stay_alive", "initial",
 	"child1_type", "child2_type", "child1_mode", "child2_mode",
-	"child1_glue", "child2_glue", "child1_mirror", "child2_mirror",
+	"child1_mirror", "child2_mirror",
 	"child1_angle", "child2_angle", "division_mass", "invert_split_mass",
 	"split_ratio", "mode_max_divisions", "nutrition_priority", "transfer_rate",
 	"split_angle", "split_angle2", "ratio", "ratio2",
-	"stiffness", "cell_size", "max_connections", "min_connections",
+	"stiffness", "cell_size", "max_connections",
 	"adhesion_strength", "adhesion_length", "adhesion_stretch",
 	"color_r", "color_g", "color_b",
 	"link_division_limit", "telomere",
@@ -534,9 +534,7 @@ func _build_right_panel() -> Control:
 	box.add_child(_make_macro_slider("cell_size", "细胞大小", 0.5, 2.0, 0.01,
 		"Gene.z/A[6] 0.5–2；本项目为逐细胞半径倍率，物理与渲染共用。", 2))
 	box.add_child(_make_macro_slider("max_connections", "最大连接数", 0.0, 16.0, 1.0,
-		"Gene.u[9]：阻止新增连接；0 表示禁止连接。", 0))
-	box.add_child(_make_macro_slider("min_connections", "最小连接数", 0.0, 16.0, 1.0,
-		"Cell Lab 未证实独立控件；本项目追加分裂后确定性补连，受最大连接数约束。", 0))
+		"Macro `Cell.l` 上限：分裂建连要求母/子各自 `< 20`；本项目取 0–16 且 0 表示禁止连接。", 0))
 	box.add_child(_make_macro_slider("adhesion_strength", "黏附素强度", 0.0, 1.0, 0.01,
 		"Macro 截图字段；本项目以连接存在与传递率表达，强度值仅草案/hash。", 2))
 	box.add_child(_make_macro_slider("adhesion_length", "黏附素长度", 0.0, 1.0, 0.01,
@@ -801,7 +799,7 @@ func _refresh_scale_control() -> void:
 	(control["slider"] as HSlider).set_value_no_signal(value)
 	(control["value_label"] as Label).text = _format_macro_value(key, value, int(control.get("digits", 0)))
 
-const INTEGER_MACRO_KEYS: Array[String] = ["max_connections", "min_connections", "mode_max_divisions", "max_cells_per_organism", "link_division_limit", "telomere"]
+const INTEGER_MACRO_KEYS: Array[String] = ["max_connections", "mode_max_divisions", "max_cells_per_organism", "link_division_limit", "telomere"]
 const DEGREE_KEYS: Array[String] = ["child2_angle", "split_angle", "split_angle2"]
 
 func _format_macro_value(key: String, value: float, digits: int) -> String:
@@ -882,7 +880,6 @@ func _commit_current_mode() -> void:
 	draft.set("cell_stiffness", float(normalized.get("cell_stiffness", 0.5)))
 	draft.set("cell_size", float(normalized.get("cell_size", 1.0)))
 	draft.set("max_connections", int(normalized.get("max_connections", 4)))
-	draft.set("min_connections", int(normalized.get("min_connections", 0)))
 	draft.set("color_r", float(normalized.get("color_r", 0.36)))
 	draft.set("color_g", float(normalized.get("color_g", 0.88)))
 	draft.set("color_b", float(normalized.get("color_b", 0.75)))

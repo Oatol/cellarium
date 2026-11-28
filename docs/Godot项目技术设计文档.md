@@ -74,7 +74,7 @@ v2.1 为**资料核对增补版**：新增 §0.5 记录四个外部参考原型�
 
 **v0.17.0 版本化追加（多模式基因组与连接传递）**：基因模式从单套顶层字段升级为 `Genome.modes: Array[Dictionary]`。用户提供的 Macro 截图可核对「模式切换 / 当前类型 / 两子代模式 / 保留黏附素与镜像 / 分裂质量与质量比 / 营养优先级 / RGB / 黏附强度长度拉伸 / 骨架强度 / 细胞大小 / 连接上下限 / 特殊控制 / 可点击发育预览」；但 40 Gene 槽全量语义、行为总线全索引与 `Gene.f773m` 运行时消费点仍无逐行证据，因此只做版本化追加，不宣称等价移植。实现口径：每个模式只定义两个子代，母细胞索引成为子代 1、新细胞成为子代 2；`CellArray` 增 `cell_mode` / `cell_mode_depth`；连接传递率逐模式派生（默认 0.12），`CellMetabolism` 守恒公式不变；`modes` 经 `CommandBus` 的 `genome_gene` payload 与 `schema_version=4`（1–3 可恢复）保存，仅 `modes` 非空时混入 hash，GNP1/tick 顺序/单帧 12 tick 上限不动；空 modes 与 flags 清零保持 v0.16.0 及更早行为。默认演示体改为 5 模式/3 次分裂/4 细胞/3 连接。
 
-**v0.16.0 版本化追加（基因模式补齐 Macro 表型字段）**：在 `FLAG_GENE_MODE` 置位的基因组上追加 `nutrition_priority` / `cell_stiffness` / `cell_size` / `max_connections` / `min_connections` / `color_r|g|b`。证据边界：Cell Lab 静态反编译确认 `seek_prio ↔ Gene.f773m`、`seek_stiff ↔ Gene.f774n`、`Gene.u[9]` 连接数上限、`Gene.a[3]` 颜色与 `Gene.z/A[6]` 0.5–2 范围；**`Gene.f773m` 的运行时消费点与独立「最小连接数」控件没有证据**，这两项明确记为本项目的版本化追加，不宣称等价移植。实现上：营养优先级只调异养/光合摄能权重（0.5 等价旧版），骨架强度只调接触分离系数（0.5 等价旧版 1.0），细胞大小写逐细胞 `cell_radius_scale` 并同时供物理碰撞/皿壁投影/共享弦使用；最大连接数阻断新增连接，最小连接数只在分裂后按同个体索引顺序补连。颜色只覆写视图基色。新增逐细胞数组随 `schema_version=3` 保存（1–2 恢复时填默认值），新基因字段显式混入基因组 hash；`flags` 清零时全部保持 v0.14.x 行为与 hash，GNP1 布局、tick 顺序与单帧 12 tick 上限不动。
+**v0.16.0 版本化追加（基因模式补齐 Macro 表型字段）**：在 `FLAG_GENE_MODE` 置位的基因组上追加 `nutrition_priority` / `cell_stiffness` / `cell_size` / `max_connections` / `color_r|g|b`。证据边界：Cell Lab 静态反编译确认 `seek_prio ↔ Gene.f773m`、`seek_stiff ↔ Gene.f774n`、`Gene.u[9]` 连接数上限、`Gene.a[3]` 颜色与 `Gene.z/A[6]` 0.5–2 范围；**`Gene.f773m` 的运行时消费点没有证据**，明确记为本项目的版本化追加，不宣称等价移植。实现上：营养优先级只调异养/光合摄能权重（0.5 等价旧版），骨架强度只调接触分离系数（0.5 等价旧版 1.0），细胞大小写逐细胞 `cell_radius_scale` 并同时供物理碰撞/皿壁投影/共享弦使用；最大连接数阻断新增连接。颜色只覆写视图基色。新增逐细胞数组随 `schema_version=3` 保存（1–2 恢复时填默认值），新基因字段显式混入基因组 hash；`flags` 清零时全部保持 v0.14.x 行为与 hash，GNP1 布局、tick 顺序与单帧 12 tick 上限不动。**v0.53.0 更正**：当时同时追加的 `min_connections`（「最小连接数」补连）经 Macro 版代码核对确认在 Cell Lab 无对应物，已删除。
 
 **v0.15.0 版本化追加（基因驱动发育 / 移除指令序列）**：`Genome.flags` 位 1 置位进入基因模式——不再执行 `dev_program`，改用 `division_mass`（分裂能量阈值，Cell Lab `Gene.b`）、`split_ratio`（`Gene.c`）、`max_divisions`、`child_types`（`Gene.i/j` 分裂即分化）、`split_angles` 决定分裂；`LINK` / `DIFFERENTIATE` 指令对新基因组移除，连接仍由位 0 黏附素决定。这些字段不进 GNP1 冻结二进制，随存档 `schema_version=2` 版本化保存，命令走 `CommandBus` 的 `genome_gene` payload，并显式混入基因组 hash；零值 flags 完全保持 v0.14.x 指令模式与 hash。`register_zygote()` 中 `add_developed_cell()` 会覆写状态为 DEVELOPING，基因模式必须在之后恢复 MATURE，否则能量再高也不会触发自主分裂。
 
@@ -622,6 +622,28 @@ CPU 侧取值策略：**禁止每帧全量 `texture_get_data`**（会同步等�
   不是缺陷。若将来要「朝向只影响旋转、不影响运动」，必须把推进方向拆成独立状态，属于语义分叉，需先修订本文。
 - **禁止**：在位置/排布计算里引用 `Gene.e` / `Gene.f`，或用「分裂后的 `cell_orientation`」反推分裂轴
   （它已被 `Gene.e/f` 覆盖）。`PreviewWorld._collect_splits()` 的 `angle` 字段就是后者，只能用于里程碑计数，不得渲染。
+
+**黏附建连的唯一判据（v0.53.0 定案，Macro 版核对，`tools/SmokeTest.gd` 常驻闸门）**：
+
+> **分裂时是否新建连接，只由母细胞当前模式的「生成黏附素」（`make_glue` / Cell Lab `Gene.l`）一个布尔决定。**
+
+Macro 版 `SimulationWorld` 分裂末尾（smali 约 68552 行）为：
+
+```
+if (motherGene.makeAdhesin && 20 > cell.linkCount && 20 > cell2.linkCount) { 新建 AdhesinLink }
+```
+
+- 没有按子代区分的开关，也没有「补连到某个下限」的逻辑。本项目 v0.52 及之前的
+  `glue = make_glue || child1_glue || child2_glue` 与 `_apply_min_connections()` 在 Cell Lab
+  中**都没有对应物**，v0.53.0 已删除（`child1_glue` / `child2_glue` / `min_connections` 三个字段、
+  编辑器控件与存档字段一并移除）。
+- 证据与逐项对照见 `analysis/Macro版分裂与黏附代码核对.md`。
+
+**已知未对齐（v0.53.0 记录，未改）**：Macro 版的连接对象存的是**两侧各自的局部角**
+（`AdhesinLink.c = d7 − 母朝向`、`.d = (π + d7) − 子朝向`）加长度与强度；本项目的
+`CellArray.link_angle` 只存一个世界角，且 `CellPhysics._solve_links()` 不读它 ——
+即连接是**纯距离弹簧，无方向约束**。这是「链条屈曲成团」与 Cell Lab「延续成一条线」之间
+剩下的结构性差异。
 
 ### 4.6 分布式神经与行为
 

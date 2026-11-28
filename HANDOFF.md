@@ -7,7 +7,7 @@
 
 ## 0. 一句话现状
 
-我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，**v0.51.0 重建为 `2825738337`**。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
+我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，**v0.53.0 重建为 `3092226584`**（删除 `min_connections` 与 `child1_glue`/`child2_glue` 改变了 `Genome.hash()`）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
 
 ---
 
@@ -93,7 +93,7 @@
 ### 闸门现状（接手后任何改动都要重跑）
 - `SmokeTest: SCRIPTS=95 FAILURES=0`（工作区 + D 盘双工程，新增脚本必须登记 manifest）。
 - `NativeParityProbe: NATIVE_E2E: OK (failures=0)`。
-- `WorkerEngineProbe`（场景，非 `--script`）：`PROBE_SEQ hash=2825738337` / `PROBE_WORKER hash=2825738337` / `match=true`（v0.51.0 基线）。
+- `WorkerEngineProbe`（场景，非 `--script`）：`PROBE_SEQ hash=3092226584` / `PROBE_WORKER hash=3092226584` / `match=true`（v0.53.0 基线；v0.52.1 为 `3973609741`，v0.51.0 为 `2825738337`）。
 - `SplitBandProbe`（headless）：`glue_off_d0 links=0`（未生成黏附素时零连接）。
 - `FieldMirrorParityProbe`（**需 Vulkan 窗口**）：`FIELD_MIRROR_PARITY values=10000 failures=0`。
 - `GpuSamplingTest`（**需 Vulkan 窗口**）：`GPU_SAMPLING PASS`，headless 打印 SKIP。
@@ -253,11 +253,18 @@ eager 模式下 1025 细胞的分段：
 - `LinkDeriveProbe`：`failures=0`，`native_us` 应为个位数（1025 细胞 / 999 连接）。
 - `SplitAxisProbe`：`RESULT failures=0`，四用例瞬间 `axis_dy=0.000` —— **分裂排布只由分裂轴决定**（技术设计文档 §4.5 不变式）。
 
+**改渲染 / 预览画布时必须额外跑的两道**（v0.53.0 起，都需要真实窗口）：
+- `CellExtentProbe`（`--script`，真实 Vulkan 窗口）：`half_width == half_height == radius × zoom`，
+  `outer_*` 不得超过直径 —— 抓「细胞被拉伸 / quad 被裁」。
+- `PreviewExtentProbe`（`--script`，headless 可跑）：个体必须铺满预览画布且 `worst_overflow <= 1px`。
+
 **不要重试的路线（已证伪）**：
 - `beh_apply` / `apply_outputs_flat()` 下沉 C++（`Vector2.rotated` 与 `Math::sin/cos` 有 1 ULP 差异）。
 - GDScript 层多核分片（逐位一致但 0.35–0.42× 负收益，可并行占比 <11%）。
 - GPU 合成 / draw call 合批（4231→259 但帧时间不变）。
 - 用「分裂后的 `cell_orientation`」反推分裂轴（已被 `Gene.e/f` 覆盖，见 §4.5）。
+- **给黏附加「按子代区分的开关」或「补连到下限」**：Macro 版 `SimulationWorld` 分裂末尾只有
+  `if (motherGene.E && 20 > cell.l && 20 > cell2.l)` 一条路径，两者都没有对应物（v0.53.0 已删除）。
 
 **测量纪律（本轮新增，务必遵守）**：
 - 跑真实窗口基准前先确认没有残留 Godot 进程（`Get-Process | Where ProcessName -like "Godot*"`）。一个残留进程就能让 `dispatch+sync` 从 567 µs 涨到 4787 µs。

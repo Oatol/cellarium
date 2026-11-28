@@ -145,7 +145,6 @@ func _build_genome() -> RefCounted:
 	genome.set("cell_stiffness", float(initial.get("cell_stiffness", 0.5)))
 	genome.set("cell_size", float(initial.get("cell_size", 1.0)))
 	genome.set("max_connections", int(initial.get("max_connections", 4)))
-	genome.set("min_connections", int(initial.get("min_connections", 0)))
 	genome.set("color_r", float(initial.get("color_r", 0.36)))
 	genome.set("color_g", float(initial.get("color_g", 0.88)))
 	genome.set("color_b", float(initial.get("color_b", 0.75)))

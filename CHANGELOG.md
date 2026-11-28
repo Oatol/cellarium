@@ -4,6 +4,81 @@
 
 ---
 
+---
+
+## v0.53.0 — 黏附语义按 Macro 版收口：只有「生成黏附素」一个开关（2026-11-29）
+
+**类型**：行为修复 + 删除自造语义 + 视图修正。**state hash 基线 `3973609741` → `3092226584`**（DLL 未改）。
+
+### 1. 黏附建连：删掉 Cell Lab 没有的三条路径
+
+用户报告「没勾选生成黏附素，怎么还是连接」。核对 Macro 版 `SimulationWorld`（smali 约 68552 行）：
+
+```
+iget-boolean v1, Gene->E          # 母细胞当前模式的「生成黏附素」
+if-eqz v1, :skip
+  const/16 v13, 0x14              # 20
+  if-le v13, Cell->l, :skip       # 20 > 母连接数
+    if-le v13, Cell2->l, :skip    # 20 > 子连接数
+      → 新建 AdhesinLink
+```
+
+**唯一判据就是这一个布尔**，没有按子代区分的开关，也没有补连逻辑。本项目多出来的三条路径全部删除：
+
+| 删除项 | 原行为 | 后果 |
+| --- | --- | --- |
+| `glue = make_glue \|\| child1_glue \|\| child2_glue` | `default_mode()` 把两个 child 开关写成 `true` | 取消勾选「生成黏附素」后仍然建连（**本次 bug 的直接原因**） |
+| `_apply_min_connections()` | 分裂后按索引顺序补连到 `min_connections` | Cell Lab 无此机制，凭空造出连接 |
+| `Genome.min_connections` 字段 / 编辑器滑块 / 存档字段 | 同上 | 死字段 |
+
+字段、编辑器控件、存档 payload、`Genome.hash()` 混入项、`MODE_FIELD_KEYS`、探针构造参数一并清理。
+新增常驻闸门 `SmokeTest._check_v0530_glue_is_only_make_glue()`：同一模式基因组在
+`make_glue=false` 时必须「分裂了但零连接」，`make_glue=true` 时必须「有连接」。
+
+### 2. 细胞渲染尺寸：实测正确，新增两道像素/几何闸门
+
+用户报告「细胞 canvas 尺寸截取不对」。先量后改：
+
+- `tools/CellExtentProbe.gd`（真实窗口 + 视口回读）：单细胞 `radius=7`、`zoom=2`，
+  实测 `half_width=14.00 half_height=14.00`，`outer_width=outer_height=14.00`，
+  各向异性比 `1.000`，**没有任何内容画到直径之外** —— 主渲染路径的 quad 尺寸正确。
+- `tools/PreviewExtentProbe.gd`（基因组预览画布）：改前单细胞屏幕半径 **16.8 px**，
+  而画布半高 134 px —— 个体只占画布的 14%，且 `Canvas` 未裁剪，溢出会盖到时间轴上。
+
+因此修正落在**基因组预览**：
+
+- `VIEW_SCALE_MAX` 2.4 → **64.0**：2.4 会把「装得下的个体」钉死在 2.4×，改为由「适配画布」决定，
+  单细胞屏幕半径 16.8 → **106.75 px**，铺满画布（Cell Lab 预览就是这么框的）。
+- `Canvas.clip_contents = true`：`Control` 默认不裁剪自身绘制，视图没适配好时细胞会溢出画布。
+
+### 3. 分裂预览指示器按视频对调
+
+`celllabshot/细胞分裂预览.mp4` 里画的是：**过中心、垂直于分裂轴的虚线**（分裂面）+
+**从中心沿分裂轴指向新细胞的实线箭头**（分裂方向）。本项目原来画反了（虚线沿轴、
+垂直短线才是分裂面），且没有箭头。已对调，并补箭头头部；子代 2（新细胞）改到 `+dir` 侧，
+与 `divide_cell()` 把 `child_index` 放在 `origin + split_dir*half` 一致。
+
+### 4. Macro 版代码核对结论（新增 `analysis/Macro版分裂与黏附代码核对.md`）
+
+- **分裂几何两版逐字节一致**：`d7 = 朝向 + sign·Gene.d`、`d8 = r·0.05·2`、四个 `1e-7` 确定性抖动
+  （`10.34/43.0`、`17.34/137.0`、`12.34/13.4`、`19.34/63.0`）、母子各偏 `±d8`、`Gene.e/f` 只写朝向。
+  → 「形成一条线」的几何机制没有版本差异。
+- **连接存储不同**：Macro 的 `AdhesinLink` 存**两侧各自的局部角**
+  （`c = d7 − 母朝向`、`d = (π + d7) − 子朝向`）加长度 `l`、强度 `k`（`Gene.n`）与 `m`（`clamp(Gene.o)`，缺省 0.125）。
+  本项目 `link_angle` 只存一个世界角且 `_solve_links()` **完全不读它** —— 连接是纯距离弹簧，**无方向约束**。
+  这是「屈曲成团」与 Cell Lab「延续成线」之间剩下的结构性差异，本轮记录不改。
+- 分裂比例钳制：Macro `[0.1, 0.9]`，本项目 `[0.05, 0.95]`，属小口径差异，保留。
+
+### 闸门
+
+`SmokeTest: SCRIPTS=102 FAILURES=0`（新增 2 个脚本登记 + 1 条断言）；
+`NativeParityProbe: NATIVE_E2E OK (failures=0)`；`WorkerEngineProbe: PROBE_VERDICT OK match=true hash=3092226584`；
+`SplitAxisProbe: RESULT failures=0`；`SplitBandProbe: RESULT checks=4 failures=0`
+（`chain_glue_on` 伸长比 25.71、`chain_nobehavior` 83.30）；`PhysicsStepParityProbe: checked=2001 failures=0`；
+`LinkDeriveProbe: RESULT failures=0`；`CellExtentProbe: checks=6 failures=0`；`PreviewExtentProbe: checks=4 failures=0`。
+
+---
+
 ## v0.52.3 — 把「分裂排布只由分裂轴决定」固化成契约（2026-11-28）
 
 **类型**：文档契约 + 命名加固。**无行为变更**，state hash 基线保持 `3973609741`。

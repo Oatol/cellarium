@@ -69,7 +69,6 @@ func _run_case(label: String, mother_orientation_deg: float, split_angle_deg: fl
 	genome.set("flags", int(genome_script.get_script_constant_map()["FLAG_GENE_MODE"]))
 	genome.set("max_cells_per_organism", 8)
 	genome.set("max_connections", 8)
-	genome.set("min_connections", 0)
 	var mode: Dictionary = {
 		"name": "probe", "cell_type": 0, "child1_type": 0, "child2_type": 0,
 		"child1_mode": 0, "child2_mode": 0,
@@ -77,7 +76,7 @@ func _run_case(label: String, mother_orientation_deg: float, split_angle_deg: fl
 		"split_angle": clampf(split_angle_deg / 360.0, 0.0, 1.0),
 		"split_angle2": clampf(split_angle2_deg / 360.0, 0.0, 1.0),
 		"child1_mirror": false, "child2_mirror": false,
-		"make_glue": false, "child1_glue": false, "child2_glue": false,
+		"make_glue": false,
 		"division_mass": 0.05, "split_ratio": 0.5, "max_divisions": 0,
 	}
 	genome.call("set_modes", [mode])
