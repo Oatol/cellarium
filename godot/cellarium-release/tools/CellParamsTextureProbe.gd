@@ -56,6 +56,11 @@ func _run() -> void:
 	var constants: Dictionary = (layer.get_script() as Script).get_script_constant_map()
 	var pad: float = float(constants.get("CELL_PAD", 1.0))
 	var row_texels: int = int(constants.get("TEX_ROW_TEXELS", 0))
+	# v0.56.0：每细胞 texel 数从 16 涨到 32（接触弦改成每条独占一个 texel）。
+	var param_texels: int = int(constants.get("PARAM_TEXELS", 0))
+	_check(param_texels > 0, "PARAM_TEXELS must be exported on the layer")
+	if param_texels <= 0:
+		param_texels = 16
 	print("CellParamsTextureProbe: capacity=%d rows=%d tex=%dx%d pad=%.2f" % [
 		capacity, rows, texture.get_width() if texture != null else -1,
 		texture.get_height() if texture != null else -1, pad])
@@ -68,11 +73,11 @@ func _run() -> void:
 			"texture height %d exceeds GL limit %d" % [texture.get_height(), MAX_TEXTURE_SIZE])
 		_check(texture.get_width() == row_texels,
 			"texture width %d must equal TEX_ROW_TEXELS %d" % [texture.get_width(), row_texels])
-		_check(texture.get_width() * texture.get_height() >= capacity * 16,
+		_check(texture.get_width() * texture.get_height() >= capacity * param_texels,
 			"texture holds %d texels, need %d" % [
-				texture.get_width() * texture.get_height(), capacity * 16])
-	# 每个细胞的 16 个 texel 必须落在同一行内，否则 shader 的 fetch4 会跨行串味。
-	var cells_per_row: int = row_texels / 16
+				texture.get_width() * texture.get_height(), capacity * param_texels])
+	# 每个细胞的 param_texels 个 texel 必须落在同一行内，否则 shader 的 fetch4 会跨行串味。
+	var cells_per_row: int = row_texels / param_texels
 	_check(cells_per_row >= 1, "cells_per_row must be positive")
 	_check(capacity <= cells_per_row * rows,
 		"capacity %d must fit in %d rows of %d cells" % [capacity, rows, cells_per_row])

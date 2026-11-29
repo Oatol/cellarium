@@ -5,18 +5,24 @@ render_mode blend_mix, unshaded;
 // 每个细胞只提交一个 quad（6 顶点），圆/内膜/核/细胞器/接触弦全部在这里算，
 // 因此 per-cell 顶点数恒定，细胞数只影响实例数，不影响管线。
 //
-// 每细胞参数放在一张 RGBA32F 的 1 行纹理里，每细胞占 PARAM_TEXELS 个 texel：
+// 每细胞参数放在一张 RGBA32F 的纹理里，每细胞占 PARAM_TEXELS 个 texel：
 //   +0 : body rgb + a
 //   +1 : outline rgb + a
 //   +2 : nucleus rgb + a
 //   +3 : organelle rgb + 细胞器数量
-//   +4..+7  : 最多 8 条接触弦，每条 (a.xy, b.xy)，每 texel 存 2 条
-//   +8..+12 : 5 个细胞器 (局部偏移 xy, 半径比例)
-//   +13..+15: 保留
+//   +4..+15 : 最多 12 条接触弦，**每条独占一个 texel**（a.xy, b.xy）
+//   +16..+20: 5 个细胞器 (局部偏移 xy, 半径比例)
+//   +21..+31: 保留
+//
+// v0.56.0：旧布局把 2 条弦塞进同一个 texel（a.xy 与 b.zw 各算一条），但一个 texel
+// 只有 vec4 = 两个 vec2 = **正好一条弦**，后写的那条会把先写的整条覆盖掉。六角密排里
+// 中心细胞 6 个邻居只有 2 条弦真正生效，细胞因此被切成方向无关的透镜/叶子形。
 
-const int PARAM_TEXELS = 16;
-const int MAX_CHORDS = 8;
+const int PARAM_TEXELS = 32;
+const int MAX_CHORDS = 12;
 const int MAX_ORGANELLES = 5;
+const int CHORD_TEXEL_FIRST = 4;
+const int ORGANELLE_TEXEL_FIRST = 16;
 
 uniform sampler2D cell_params : filter_nearest, repeat_disable;
 uniform int cell_count = 1;
@@ -80,11 +86,8 @@ void fragment() {
 	// 有符号距离：圆的边界 + 每条接触弦的半平面，取最大值。
 	float sd = length(p) - 1.0;
 	for (int i = 0; i < MAX_CHORDS; i++) {
-		int texel = 4 + i / 2;
-		vec4 c = fetch4(cell_index, texel);
-		vec2 a = (i % 2 == 0) ? c.xy : c.zw;
-		vec2 b = (i % 2 == 0) ? c.zw : c.xy;
-		sd = max(sd, half_plane(p, a, b));
+		vec4 c = fetch4(cell_index, CHORD_TEXEL_FIRST + i);
+		sd = max(sd, half_plane(p, c.xy, c.zw));
 	}
 
 	// 抗锯齿带宽。上限 0.22 保证 outline_width + aa < cell_pad - 1.0，
@@ -124,7 +127,7 @@ void fragment() {
 		if (k >= organelle_count) {
 			break;
 		}
-		vec4 slot = fetch4(cell_index, 8 + k);
+		vec4 slot = fetch4(cell_index, ORGANELLE_TEXEL_FIRST + k);
 		float r = max(slot.z, 0.01);
 		float d = length(p - slot.xy) - r;
 		float m = 1.0 - smoothstep(-aa, aa, d);

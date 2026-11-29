@@ -695,13 +695,28 @@ Cell Lab 用真实力矩 `d41 = cross(arm_a, arm_b)`（细胞有转动惯量）�
 - 探针沿 0° / 90° / 45° 三个方向量外沿，三者必须一致（差 ≤ 1.5 px）。
   被 quad 裁掉时 0° 读到直边、45° 读到圆弧，比值 1.16 —— 即用户看到的「八边形」。
 
-**参数纹理不变式（v0.54.0，`tools/CellParamsTextureProbe.gd` 常驻闸门）**：
+**参数纹理不变式（v0.54.0 建立，v0.56.0 修订槽位预算；`tools/CellParamsTextureProbe.gd` + `tools/ContactChordProbe.gd` 常驻闸门）**：
 
 > **参数纹理必须是二维网格，单维不得超过 `GL_MAX_TEXTURE_SIZE`。**
 
-- 行宽 `TEX_ROW_TEXELS = 2048`（128 细胞/行），行数 `ceil(capacity / 128)`；每细胞 16 texel 不跨行。
+- 行宽 `TEX_ROW_TEXELS = 2048`（64 细胞/行），行数 `ceil(capacity / 64)`；每细胞 32 texel 不跨行。
 - 违反时 `ImageTexture` 上传失败 → 采样器绑默认白纹理 → 全部细胞纯白；
   且容量一旦建成，`_ensure_capacity` 不再重建 —— 所以灭菌后新细胞依旧白。
+
+> **一个 texel 只能装一条接触弦（`a.xy`, `b.zw`），槽位布局四处必须一致。**
+
+- v0.56.0 前把 2 条弦塞进一个 texel（`a.xy` 与 `b.zw` 各算一条），但一个 texel 只有
+  `vec4` = 两个 `vec2` = **正好一条弦**，后写的那条整条覆盖先写的那条。六角密排里中心细胞
+  6 个邻居只有 2 条弦真正生效，细胞被切成方向无关的透镜/叶子形（`celllabshot/BUG00001.png`）。
+- 现行布局（`PARAM_TEXELS = 32`）：`0..2` body/outline/nucleus、`3` 细胞器色+数量、
+  `4..15` 弦（`MAX_CHORDS = 12`，每条独占一个 texel）、`16..20` 五个细胞器、`21..31` 保留。
+- **改布局必须同步五处**：`native/src/cell_render_cache.cpp`（`kParamTexels` /
+  `kMaxShaderChords` / `kChordTexelFirst` / `kOrganelleTexelFirst`）、
+  `shaders/cell_membrane.gdshader`（同名 `const int`）、`scripts/rendering/CellShaderLayer.gd`
+  的 `PARAM_TEXELS`、`tools/CellParamsTextureProbe.gd`、`tools/ShaderMembraneProbe.gd`。
+- 邻居上限**不得硬编码**：v0.56.0 前 `kMaxShaderChords` 之外的邻居被静默丢弃（旧值 4），
+  密集组织里第 5 个邻居起没有切边。`ContactChordProbe` 用「1 圈 + 1.6s 外圈共 12 邻居」
+  断言解出 12 条互不重复的弦，并解析 shader 源码核对槽位常量与探针约定一致。
 
 **分裂预览指示器（v0.54.0，对齐 Cell Lab 官方版）**：
 

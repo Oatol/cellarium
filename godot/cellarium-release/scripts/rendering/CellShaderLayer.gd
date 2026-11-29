@@ -18,7 +18,10 @@ const SHAPE: RefCounted = preload("res://scripts/core/data/CellShape.gd")
 const FrameProfiler: RefCounted = preload("res://scripts/system/FrameProfiler.gd")
 
 ## 必须与 shaders/cell_membrane.gdshader 的 PARAM_TEXELS 一致。
-const PARAM_TEXELS: int = 16
+## v0.56.0：16 → 32。一个 texel 只装得下**一条**接触弦（vec4 = 两个 vec2），
+## 旧布局把两条弦挤进同一个 texel 会互相覆盖，六角密排里 6 个邻居只剩 2 条弦生效。
+## 32 个 texel 的分配：+0..3 颜色、+4..15 接触弦（12 条）、+16..20 细胞器、+21..31 保留。
+const PARAM_TEXELS: int = 32
 ## 参数纹理每行的 texel 数。v0.54.0：从「1 行超宽纹理」改成二维网格。
 ## 4000 细胞需要 64000 个 texel，单行会超过 GL_MAX_TEXTURE_SIZE（通常 16384），
 ## 上传失败后采样器绑到默认白纹理 —— 那正是「2000+ 细胞后全变纯白」的成因。

@@ -1,7 +1,7 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-11-29，最新版本标签 `v0.55.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-11-29，最新版本标签 `v0.56.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
@@ -54,7 +54,15 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
-**v0.55.0 — 8000 细胞容量墙 + 连接改两侧局部角（当前版本）**
+**v0.56.0 — 共弦膜把细胞切成透镜形（当前版本）**
+- **病象**：`celllabshot/BUG00001.png` —— 每个细胞都被一条亮线斜切，切口方向与邻居位置无关；相邻两细胞之间露出「眼睛」形双弧。
+- **根因**：`native/src/cell_render_cache.cpp` 把**两条接触弦塞进同一个 texel**（`a.xy` 一条、`b.zw` 一条，按 `chord_index % 2` 交替写）。一个 texel 只有 `vec4` = 两个 `vec2` = **正好一条弦**，后写的整条覆盖先写的。六角密排里中心细胞 6 个邻居只有 2 条弦存活，轮廓被一对与邻居无关的半平面裁掉 → 方向随机的透镜/叶子形。
+- **连带**：邻居上限硬编码 `4`，第 5 个邻居起根本不会产生切边。
+- **修法**：`kParamTexels` 16→32、`kMaxShaderChords` 8→12、弦槽位 `4..15` 每条独占一个 texel、细胞器挪到 `16..20`、邻居上限改用 `kMaxShaderChords`。**改布局必须同步五处**：`cell_render_cache.cpp` / `cell_membrane.gdshader` / `CellShaderLayer.PARAM_TEXELS` / `CellParamsTextureProbe` / `ShaderMembraneProbe`。
+- 闸门：`ContactChordProbe 25/0`（新增，不依赖 GPU，直接解 `cell_params` 弦槽位；hex 6 条、dense 12 条、布局契约解析 shader 源码）、`CellParamsTextureProbe 9/0`、`ShaderMembraneProbe 7/0`（顺带把它自己残留的 16-texel 旧布局修了）、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`、`SmokeTest SCRIPTS=106 FAILURES=0`、其余 parity/分裂探针全 0 失败、`WorkerEngineProbe hash=3092226584`（不变）。
+- **几何必然（非缺陷，未改）**：1.2r 平衡间距 + 等半径 → 相交弦必在 0.6r，密排里被裁的细胞**必然拼成蜂窝**。若要 Cell Lab 那种「重叠圆 + 各自完整弧线」，得改成不裁剪填充，属设计取舍。
+
+**v0.55.0 — 8000 细胞容量墙 + 连接改两侧局部角**
 - **「累计到 8000 左右再也不分裂」**：`append_cell`/`divide_cell` 用 `size() >= max_cell_capacity` 判容量，而 `size()` 是**含死亡槽位的数组长度、只增不减**（`remove_cell` 只置 `cell_alive=0`，全工程无压缩）→ 容量实际是「累计出生上限」，到 8000 后即使大批死亡也永久冻结。用户截图「活体 7997 / 累计出生 2」正是这个墙。
 - 修法：`free_slots` 后进先出复用栈 + `_reset_cell_slot()`（把每一个逐细胞数组写回缺省值）+ 闸门换 `has_free_slot()`。**新增逐细胞数组必须同步加进 `_reset_cell_slot()`。**
 - 连带：`_apply_autonomous_lifecycle()` 分裂后从未记出生统计（「累计出生」恒为 2），已补；槽位复用后 `child_index` 不再是数组末尾，`energies` 快照必须在 `divide_cell` 之后重读，否则整表写回会把死者复活。
@@ -100,8 +108,12 @@
 **更早里程碑**：v0.43 dev 只读数组外提（p50 3285→71 µs）；v0.42 场采样准备下沉（setup_positions 559→150、GPU post 678→279、metab_fields 2243→1022 µs）；v0.41 账本批量化（metab_env 5.27→2.56 ms）；v0.40 三角展开下沉 C++（渲染缓存 32.8→8.7 ms）；v0.39 GPU 合批（draw call 4231→259 但帧时不变）；v0.38 皿外方点修复；v0.37 原生默认开启（此前优化从未生效！native=false 6.2 TPS vs true 54–62 TPS）；v0.36 `collect_inputs_grid` 融合；v0.33 C++ 源码/DLL 入库；v0.29 分裂对齐；v0.25–v0.28 预览真实内核/膜弦/时间轴。
 
 ### 闸门现状（接手后任何改动都要重跑）
-- `SmokeTest: SCRIPTS=95 FAILURES=0`（工作区 + D 盘双工程，新增脚本必须登记 manifest）。
+- `SmokeTest: SCRIPTS=106 FAILURES=0`（工作区 + D 盘双工程，新增脚本必须登记 manifest）。
 - `NativeParityProbe: NATIVE_E2E: OK (failures=0)`。
+- `ContactChordProbe`（headless，v0.56.0 新增）：`checks=25 failures=0`。**改渲染槽位布局必跑**：直接解 `cell_params` 的弦槽位，断言 hex 中心 6 条 / 12 邻居 12 条互不重复的弦，并解析 `cell_membrane.gdshader` 源码核对槽位常量。
+- `CellParamsTextureProbe`（headless）：`checks=9 failures=0`。
+- `ShaderMembraneProbe`（**需 Vulkan 窗口**）：`checks=7 failures=0`。
+- `CellExtentProbe` / `MembraneLayerProbe`（**需 Vulkan 窗口**）：`7/0`、`7/0`。
 - `WorkerEngineProbe`（场景，非 `--script`）：`PROBE_SEQ hash=3092226584` / `PROBE_WORKER hash=3092226584` / `match=true`（v0.53.0 基线；v0.52.1 为 `3973609741`，v0.51.0 为 `2825738337`）。
 - `SplitBandProbe`（headless）：`glue_off_d0 links=0`（未生成黏附素时零连接）。
 - `FieldMirrorParityProbe`（**需 Vulkan 窗口**）：`FIELD_MIRROR_PARITY values=10000 failures=0`。
@@ -288,6 +300,14 @@ eager 模式下 1025 细胞的分段：
   用它判容量等于「累计出生上限」，到顶后即使大批死亡也永久冻结。判容量只能用 `has_free_slot()`。
 - **把旋转约束写成「臂指向对方端点」**（v0.55.0）：折叠时两臂端点恰好重合，方向无定义 →
   退化成 `continue` → 折叠态没有恢复力。必须是「两臂反平行」。
+- **在一个 texel 里塞两条接触弦**（v0.56.0）：texel = `vec4` = 两个 `vec2` = **正好一条弦**。
+  两两打包会让后写的整条覆盖先写的，密排里 6 个邻居只剩 2 条切边，细胞被切成方向随机的透镜形。
+- **改 shader 参数纹理槽位时只改一处**：必须同步 `cell_render_cache.cpp` / `cell_membrane.gdshader` /
+  `CellShaderLayer.PARAM_TEXELS` / `CellParamsTextureProbe` / `ShaderMembraneProbe` 五处，
+  跑 `ContactChordProbe`（它解析 shader 源码核对常量）。v0.56.0 之前 `ShaderMembraneProbe`
+  自己就残留着 16-texel 旧布局，三个像素断言在报错却没人看见。
+- **给邻居数设硬编码上限**：`kMaxShaderChords` 之外的邻居会被静默丢弃。上限只能来自布局预算，
+  且必须由探针断言「12 邻居 → 12 条弦」。
 
 **测量纪律（本轮新增，务必遵守）**：
 - 跑真实窗口基准前先确认没有残留 Godot 进程（`Get-Process | Where ProcessName -like "Godot*"`）。一个残留进程就能让 `dispatch+sync` 从 567 µs 涨到 4787 µs。

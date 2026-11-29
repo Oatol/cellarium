@@ -19,9 +19,15 @@ constexpr int64_t kFlatKeySpan = 2000001;
 
 /// v0.52.0: must match PARAM_TEXELS / MAX_CHORDS / MAX_ORGANELLES in
 /// shaders/cell_membrane.gdshader. Each cell owns this many RGBA32F texels.
-constexpr int kParamTexels = 16;
-constexpr int kMaxShaderChords = 8;
+/// v0.56.0: 16 -> 32。一个 texel 是 vec4 = 两个 vec2 = **正好一条弦**（a.xy, b.xy），
+/// 旧布局把 2 条弦塞进同一个 texel，后写的会把先写的整条覆盖掉 —— 六角密排里
+/// 中心细胞 6 个邻居只有 2 条弦真正生效，其余被静默吞掉，细胞因此被切成方向无关的透镜形。
+constexpr int kParamTexels = 32;
+constexpr int kMaxShaderChords = 12;
 constexpr int kMaxShaderOrganelles = 5;
+/// texel 布局：+0..3 颜色，+4..15 接触弦（每条 1 texel），+16..20 细胞器，+21..31 保留。
+constexpr int kChordTexelFirst = 4;
+constexpr int kOrganelleTexelFirst = 16;
 
 /// Deterministic per-(org, type, slot) hash for organelle placement.
 /// Organelles are recomputed every frame for every cell, so a hash is cheaper
@@ -279,7 +285,7 @@ Dictionary CellRenderCache::rebuild(
 				if (found == buckets.end()) continue;
 				for (const int neighbor : found->second) {
 					if (neighbor == cell_index || neighbor >= total || alive[neighbor] == 0) continue;
-					if (local_a.size() >= 4) continue;
+					if (local_a.size() >= kMaxShaderChords) continue;
 					double neighbor_scale = 1.0;
 					if (neighbor < radius_scales.size()) {
 						neighbor_scale = clamp_d(static_cast<double>(radius_scales[neighbor]), 0.5, 2.0);
@@ -295,7 +301,7 @@ Dictionary CellRenderCache::rebuild(
 			}
 		}
 		Vector2 wall_a, wall_b;
-		if (local_a.size() < 4 && wall_chord_local(center, effective_radius, dish_center, dish_radius, wall_a, wall_b)) {
+		if (local_a.size() < kMaxShaderChords && wall_chord_local(center, effective_radius, dish_center, dish_radius, wall_a, wall_b)) {
 			local_a.push_back(wall_a);
 			local_b.push_back(wall_b);
 		}
@@ -376,25 +382,19 @@ Dictionary CellRenderCache::rebuild(
 		cell_params.set(param_base + 13, outline_color.g);
 		cell_params.set(param_base + 14, outline_color.b);
 		cell_params.set(param_base + 15, static_cast<float>(kMaxShaderOrganelles) / 255.0f);
-		// texel 4..7：最多 8 条接触弦，统一按 (a.xy, b.zw) 存放。
+		// texel 4..15：接触弦，每条独占一个 texel（a.xy, b.xy）。
+		// v0.56.0：不再两两打包 —— 半条弦塞进半个 texel 会让相邻那条整条消失。
 		for (int chord_index = 0; chord_index < static_cast<int>(local_a.size())
 				&& chord_index < kMaxShaderChords; ++chord_index) {
-			const int offset = param_base + (4 + chord_index / 2) * 4;
+			const int offset = param_base + (kChordTexelFirst + chord_index) * 4;
 			const Vector2 a = local_a[chord_index];
 			const Vector2 b = local_b[chord_index];
-			if (chord_index % 2 == 0) {
-				cell_params.set(offset + 0, a.x);
-				cell_params.set(offset + 1, a.y);
-				cell_params.set(offset + 2, b.x);
-				cell_params.set(offset + 3, b.y);
-			} else {
-				cell_params.set(offset + 2, a.x);
-				cell_params.set(offset + 3, a.y);
-				cell_params.set(offset + 0, b.x);
-				cell_params.set(offset + 1, b.y);
-			}
+			cell_params.set(offset + 0, a.x);
+			cell_params.set(offset + 1, a.y);
+			cell_params.set(offset + 2, b.x);
+			cell_params.set(offset + 3, b.y);
 		}
-		// texel 8..12：5 个细胞器的局部偏移与半径比例（散列确定，跨帧稳定）。
+		// texel 16..20：5 个细胞器的局部偏移与半径比例（散列确定，跨帧稳定）。
 		for (int organelle = 0; organelle < kMaxShaderOrganelles; ++organelle) {
 			const uint32_t hashed = mix32(static_cast<uint32_t>(org_id) * 73856093U
 					^ static_cast<uint32_t>(type_id) * 19349663U
@@ -402,7 +402,7 @@ Dictionary CellRenderCache::rebuild(
 			const double angle = kTau * static_cast<double>(hashed & 0xFFFFU) / 65536.0;
 			const double distance = 0.22 + static_cast<double>((hashed >> 16) & 0xFFU) / 255.0 * 0.30;
 			const double size_ratio = 0.06 + static_cast<double>((hashed >> 8) & 0xFFU) / 255.0 * 0.06;
-			const int offset = param_base + (8 + organelle) * 4;
+			const int offset = param_base + (kOrganelleTexelFirst + organelle) * 4;
 			cell_params.set(offset + 0, static_cast<float>(std::cos(angle) * distance));
 			cell_params.set(offset + 1, static_cast<float>(std::sin(angle) * distance));
 			cell_params.set(offset + 2, static_cast<float>(size_ratio));

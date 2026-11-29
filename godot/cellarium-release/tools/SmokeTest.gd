@@ -80,6 +80,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/DivisionKickProbe.gd",
 	# v0.55.0：细胞槽位复用闸门（容量满后释放槽位必须能继续分裂，且新细胞状态干净）。
 	"res://tools/CellSlotReuseProbe.gd",
+	# v0.56.0：接触弦参数纹理闸门（每个 texel 只能装一条弦，六角密排 6 个邻居必须都生效）。
+	"res://tools/ContactChordProbe.gd",
 	"res://tools/BehaviorSignalParityProbe.gd",
 	"res://tools/RenderCacheParityProbe.gd",
 	"res://tools/CollectInputsGridParityProbe.gd",

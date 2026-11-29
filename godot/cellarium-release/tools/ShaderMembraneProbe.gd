@@ -9,7 +9,9 @@ extends SceneTree
 ##        --script res://tools/ShaderMembraneProbe.gd
 
 const SHADER_PATH: String = "res://shaders/cell_membrane.gdshader"
-const PARAM_TEXELS: int = 16
+## v0.56.0：16 -> 32。一个 texel 只装一条弦（a.xy, b.zw），弦槽位 4..15，细胞器 16..20。
+## 旧值 16 配「每 texel 塞 2 条」的打包，与 shader 的 fetch4 步长不一致，读到的全是错位数据。
+const PARAM_TEXELS: int = 32
 const CELL_RADIUS: float = 40.0
 ## 必须与 CellShaderLayer.CELL_PAD 一致：quad 比细胞大这一圈，轮廓才不会被切。
 const CELL_PAD: float = 1.30
@@ -76,19 +78,14 @@ func _run() -> void:
 		params[base + 15] = 0.0
 		for chord_index in range(chords[i].size()):
 			var pair: Array = chords[i][chord_index]
-			var offset: int = base + (4 + chord_index / 2) * 4
+			# v0.56.0：每条弦独占一个 texel，不再 a.xy/b.zw 两两打包。
+			var offset: int = base + (4 + chord_index) * 4
 			var a: Vector2 = pair[0]
 			var b: Vector2 = pair[1]
-			if chord_index % 2 == 0:
-				params[offset + 0] = a.x
-				params[offset + 1] = a.y
-				params[offset + 2] = b.x
-				params[offset + 3] = b.y
-			else:
-				params[offset + 0] = b.x
-				params[offset + 1] = b.y
-				params[offset + 2] = a.x
-				params[offset + 3] = a.y
+			params[offset + 0] = a.x
+			params[offset + 1] = a.y
+			params[offset + 2] = b.x
+			params[offset + 3] = b.y
 
 	var image: Image = Image.create(centers.size() * PARAM_TEXELS, 1, false, Image.FORMAT_RGBAF)
 	for texel in range(centers.size() * PARAM_TEXELS):

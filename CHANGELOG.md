@@ -6,6 +6,55 @@
 
 ---
 
+## v0.56.0 — 共弦膜把细胞切成透镜形 / 参数纹理一个 texel 只能装一条弦（2026-11-29）
+
+**类型**：渲染缺陷修复，纯只读路径。`WorkerEngineProbe` state hash 基线 `3092226584` **不变**，`SCHEMA_VERSION` 保持 10。
+
+### 1. 「细胞被切成叶子/透镜形，平切边朝向远离邻居的一侧」
+
+用户截图 `celllabshot/BUG00001.png`：每个细胞都被一条亮线斜切，切口方向与邻居位置无关；相邻两细胞之间反而出现「眼睛」形双弧。
+
+**根因**：`cell_render_cache.cpp` 把**两条接触弦塞进同一个 texel**（`a.xy` 一条、`b.zw` 一条，按 `chord_index % 2` 交替写）。但一个 texel 就是 `vec4` = 两个 `vec2` = **正好一条弦**，后写的那条把先写的整条覆盖掉。六角密排里中心细胞有 6 个邻居，实际只有 2 条弦存活，其余 4 条被静默吞掉 —— 轮廓被一对与邻居无关的半平面裁掉，于是成了方向随机的透镜/叶子形；而被吞掉的弦对应的邻居之间自然就露出「眼睛」双弧。
+
+**连带根因**：邻居上限硬编码 `4`（`if (local_a.size() >= 4) continue`），即使 texel 够用，第 5 个邻居起也不会产生切边。
+
+**修法**：
+
+- `kParamTexels` 16 → 32；`kMaxShaderChords` 8 → 12；弦槽位 `4..15` 每条独占一个 texel；细胞器从 texel 8 起挪到 `16..20`；邻居上限由硬编码 4 改为 `kMaxShaderChords`。
+- shader / `CellShaderLayer.PARAM_TEXELS` / `CellParamsTextureProbe` / `ShaderMembraneProbe` 同步到新布局。
+- `CellShaderLayer.CELLS_PER_ROW` 由 `2048/16=128` 自动变为 `2048/32=64`，纹理行数翻倍，仍远低于 `GL_MAX_TEXTURE_SIZE`。
+
+**闸门**：新增 `tools/ContactChordProbe.gd`（25 项，已登记 manifest）—— 不依赖 GPU，直接解 `cell_params` 的弦槽位：
+
+- 双细胞 1.2r：每侧恰好 1 条弦，中点 = `(s²−r1²+r0²)/(2s)/r = 0.6`、两端落在单位圆上；
+- 七细胞六角簇：中心细胞解出 6 条弦、6 个互不重复的中点、|中点| 全部 = 0.6；
+- 12 邻居密排：解出 12 条弦（旧实现 4 条封顶）；
+- 布局契约：解析 `cell_membrane.gdshader` 源码，核对 `PARAM_TEXELS` / `MAX_CHORDS` / `CHORD_TEXEL_FIRST` / `ORGANELLE_TEXEL_FIRST` 与探针约定一致、弦槽位不压到细胞器槽位、细胞器不超预算。
+
+**顺带修复**：`tools/ShaderMembraneProbe.gd` 自己还停在 16-texel + 两两打包的旧布局上（它构造纹理、shader 按新步长读，读到的全是错位数据），三个像素断言因此报错；已同步到新布局，`checks=7 failures=0`。
+
+### 2. 验收
+
+| 闸门 | 结果 |
+| --- | --- |
+| `ContactChordProbe` | `checks=25 failures=0`（hex 6 条 / dense 12 条） |
+| `CellParamsTextureProbe` | `checks=9 failures=0`（`capacity=4352 rows=68 tex=2048x68`） |
+| `ShaderMembraneProbe`（Vulkan 窗口） | `checks=7 failures=0` |
+| `CellExtentProbe` / `MembraneLayerProbe` | `7/0`、`7/0` |
+| `SmokeTest` | `SCRIPTS=106 FAILURES=0` |
+| `PhysicsStepParityProbe` | `checked=2501 failures=0` |
+| `CellSlotReuseProbe` | `checks=32 failures=0` |
+| `NativeParityProbe` | `OK (failures=0)` |
+| `SplitBandProbe` / `DivisionKickProbe` / `LinkDeriveProbe` / `SplitAxisProbe` | 全 0 失败（`chain_nobehavior span_y=0.0`） |
+| `PreviewExtentProbe` | `checks=20 failures=0` |
+| `WorkerEngineProbe` | `hash=3092226584 ticks=30` |
+
+**已知未变**：`RenderCacheParityProbe` 仍失败（`batch vertices 128493 vs 82413`），最后通过记录是 v0.40.0，属遗留视图路径，不影响 state hash。
+
+**视觉观察（未改动，留待决定）**：按 v0.55.0 的 1.2r 平衡间距，两圆半径相等时相交弦必然落在 0.6r 处，因此被裁的细胞在密排里**必然拼成蜂窝**（内切圆半径 0.6r）。这是「1.2r 嵌入 + 共弦裁剪」的几何必然，不是缺陷；但细胞看起来像瓦片而不是 Cell Lab 那种「重叠圆 + 各自完整弧线」。若要 Cell Lab 的观感，需要改成「不裁剪填充、只画两段弧」，属设计取舍，本轮未改。
+
+---
+
 ## v0.55.0 — 累计到 8000 再也不分裂 / 连接改存两侧局部角（2026-11-29）
 
 **类型**：容量缺陷修复 + 连接模型对齐 Cell Lab。**`SCHEMA_VERSION` 9 → 10**（旧档仍可读，见 §3）。`WorkerEngineProbe` 的 state hash 基线 `3092226584` **不变** —— 该探针场景是 512 个无连接细胞，本轮改动不进入它的哈希输入；**带连接场景的哈希会变**。
@@ -66,7 +115,7 @@
 
 **已知未修（与本轮无关）**：`RenderCacheParityProbe FAIL batch vertices 128493 vs 82413`。该闸门最后一次记录通过是 v0.40.0；`CellPolygonBatchRenderer` 在 v0.50.0、`cell_render_cache.cpp` 在 v0.52.0 渲染统一重构时都改过，GDScript 兜底三角展开与 C++ `batch_*` 已经分叉。属于遗留视图路径，不影响 state hash，未在本轮处理。
 
-**未跑**：需要 Vulkan 窗口的 `CellExtentProbe` / `MembraneLayerProbe` / `ShaderMembraneProbe` / `CellParamsTextureProbe` —— 本轮没有改任何渲染代码。
+**未跑**：需要 Vulkan 窗口的 `CellExtentProbe` / `MembraneLayerProbe` / `ShaderMembraneProbe` / `CellParamsTextureProbe` —— v0.55.0 没有改任何渲染代码（v0.56.0 已全部补跑，见上）。
 
 ## v0.54.0 — 细胞被 quad 裁成八边形 / 2000+ 细胞全白 / 分裂预览按官方版重画（2026-11-29）
 
