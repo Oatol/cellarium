@@ -4,6 +4,72 @@
 
 ---
 
+## v0.59.1 — 共享弦不变式闸门 + 撤回未发布的 `min_contact_depth` 实验（2026-11-29）
+
+**类型**：渲染契约 + 闸门。shader 的**运行时行为与 v0.59.0 完全一致**（本次撤回的钳制只存在于
+未提交的工作副本里，从未随版本发布）。不影响确定性，`WorkerEngineProbe` state hash 基线
+`3092226584` 不变，`SCHEMA_VERSION` 保持 10。
+
+### 现象
+
+用户标注「弦生成BUG」（`celllabshot/弦生成BUG.png`）：弦算出来的位置和实际接触面对不上。
+
+### 排查结论：弦数据是对的，问题出在「切面被平移」
+
+- `_ContactShot.gd` 复跑 217 细胞：`AUDIT: stored=668 ok=668 bad=0 | expected=668 missing=0`
+  —— **弦数据 100% 正确**，每条弦都对得上一个真实重叠的邻居，没有多余也没有缺失。
+- `ShaderMembraneProbe` 13/0 全绿 —— 单细胞写弦、切平的链路也对。
+- 于是把「同一对细胞的两条弦渲染出来是否落在同一条线上」单独做成复现：`_PairShot.gd` 走
+  **真实链路**（`CellRenderCache.rebuild` → 参数纹理 → shader）。
+  ```
+  sep=1.40r: 两条弦 world 端点都是 (200,121.4)-(200,178.6) → 同一平面 → 渲染是一条共享边 ✓
+  sep=0.60r: 数据仍都是 x=200，但渲染出来是 196 与 204 两条竖条，中间露出细胞体 ✗
+  ```
+- 根因是排查途中加的 `min_contact_depth = 0.40`：`half_plane()` 里
+  `dot(p−a,n) − max(0, 0.40 − c)`，平移量 `c` 是**本细胞圆心到弦的距离**，两个细胞各算各的 ——
+  0.60r 时 c=0.30r，两边各自往外推到 0.40r → 204 / 196，差 8px。1.40r 时 c=0.70r，下限不生效，
+  所以只在拥挤处发作。
+- **这个钳制只存在于未提交的工作副本里，从未发布**，所以它不是用户截图那条现象的直接原因；
+  它是一条「差一点就发布出去」的同症状 bug，已撤回并补上闸门。
+  用户截图那条现象的独立原因仍待定位（见下方「遗留」）。
+
+### 改法
+
+1. 删掉 `min_contact_depth` uniform 与那行平移，`half_plane()` 恢复成 `dot(p − a, n)`。
+2. shader 头部契约加第 5 条：**切面必须原样落在共享弦上，不许平移**；拥挤到弦穿过圆心附近时
+   正确做法是修物理（别让细胞压那么深），不是改这里的几何。
+3. `ShaderMembraneProbe` 换掉「最小切深」那两条断言，改成**共享弦不变式**闸门：G/H 一对 0.60r，
+   各写自己那条真实弦（弦心距 0.30r），断言 162±6 是膜带而不是细胞体、两侧 0.55r 仍是细胞体。
+   旧的钳制若回来，G 的切面跑到 166、H 跑到 158，156/168 立刻读成细胞体 → 断言失败。
+   闸门从 13 条变 15 条。
+
+### 遗留（下一轮）
+
+1. **用户截图那条现象仍未定位**。已排除：弦数据错、弦配错邻居、单侧缺弦（`missing=0`）、
+   shader 不读弦、`min_contact_depth`（未发布）。剩余待查方向：用户截图那一对细胞的实测几何
+   （中心距 / 半径 / 切面位置）与渲染结果逐像素对照。
+2. `RATIO: n=195 min=0.057 p10=0.401 median=0.719`（静息比值 0.75，217 细胞）：仍有 10% 的连接
+   被压到静息距的 53%。连接对跳过接触（`resolve_collisions_soft` 里 `linked.has(a,b) → return`），
+   而连接弹簧每 tick 只消掉 `0.55/连接数 ≈ 9%`，拥挤时没有压缩阻力。Cell Lab 的接触斥力
+   （∝ 相交面积）对已连接细胞同样生效 —— 对应改法是让连接对的接触目标距离取**静息距**而不是 2r，
+   两边同向推、不会互相顶。改 `cell_spatial.cpp` 需要原生重编 + D 盘 DLL 覆盖。
+
+### 闸门
+
+`ShaderMembraneProbe 15/0`、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`、
+`CellParamsTextureProbe 9/0`、`ContactChordProbe 25/0`、`PreviewExtentProbe 20/0`、
+`PhysicsStepParityProbe 2501/0`、`NativeParityProbe OK`、`LinkDeriveProbe 0`、
+`CellSlotReuseProbe 32/0`、`SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、
+`SplitBandProbe 4/0`、`DivisionKickProbe 0`。
+
+`SmokeTest` 本轮**未通过**，但不是本次改动引起：崩在
+`EnvironmentField._select_backend()` 的 `RenderingServer.create_local_rendering_device()`
+（`SmokeTest.gd:3308 → EnvironmentManager._ready → bind_preset → configure`）。
+把本次改动的两个文件 stash 掉重跑，崩溃位置完全一致 —— 属于环境问题：D 盘工程的编辑器
+（`Godot_v4.7.2-stable_win64 --edit`，PID 14400）正持有 GPU。关掉编辑器后需补跑。
+
+---
+
 ## v0.59.0 — 连接约束改中心距（修「叠成一坨」）+ 静息距取真实平衡 1.5r + 恢复共享弦裁剪（2026-11-29）
 
 **类型**：物理约束形式 + 物理常量 + 渲染机制。`WorkerEngineProbe` state hash 基线

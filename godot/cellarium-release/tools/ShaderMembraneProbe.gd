@@ -50,10 +50,16 @@ func _run() -> void:
 	bg.size = Vector2(400, 300)
 	root.add_child(bg)
 
-	# 三个细胞：A 与 B 重叠 1.6r 但**不写弦**（验证「无弦 = 完整圆」），
-	# C 独立并写一条弦（验证「有弦 = 切平 + 切边有膜」）。
+	# 五个细胞：
+	#   A/B  重叠 1.6r 但**不写弦** → 验证「无弦 = 完整圆」
+	#   C    一条弦（弦心距 0.8r）→ 验证「有弦 = 切平 + 切边有膜」
+	#   G/H  0.60r 的深度重叠，各自写**自己的那条真实弦**（弦心距 0.30r）
+	#        → 验证「共享弦不变式」：两侧切面必须落在同一条直线上
 	# v0.57.0：B 原来放在 1.0r 处，B 的膜带正好压在 A 的圆心上，中心像素断言失效。
-	var centers: Array[Vector2] = [Vector2(100, 100), Vector2(164, 100), Vector2(300, 200)]
+	var centers: Array[Vector2] = [
+		Vector2(100, 100), Vector2(164, 100), Vector2(300, 200),
+		Vector2(150, 250), Vector2(174, 250)
+	]
 	var params: PackedFloat32Array = PackedFloat32Array()
 	params.resize(centers.size() * PARAM_TEXELS * 4)
 	for i in range(centers.size()):
@@ -83,6 +89,22 @@ func _run() -> void:
 	params[chord_base + 1] = -0.6
 	params[chord_base + 2] = 0.8
 	params[chord_base + 3] = 0.6
+	# G/H（index 3/4）是 0.60r 的一对深度重叠，各写**自己那条**真实弦。
+	# s = 24、r = 40 → 弦心距 d = (s² − r² + r²)/(2s) = s/2 = 12 = 0.30r，
+	# 半弦长 h = sqrt(40² − 12²) = 38.16 → 0.954r。两侧端点换算到世界坐标都落在 x = 162。
+	# 这条闸门专门抓「按各自圆心平移切面」的钳制：那样 G 的切面会跑到 166、H 跑到 158，
+	# 162 附近就露出细胞体而不是膜带。
+	var half_chord: float = sqrt(40.0 * 40.0 - 12.0 * 12.0) / 40.0
+	var chord_g: int = 3 * PARAM_TEXELS * 4 + 4 * 4
+	params[chord_g + 0] = 0.30
+	params[chord_g + 1] = -half_chord
+	params[chord_g + 2] = 0.30
+	params[chord_g + 3] = half_chord
+	var chord_h: int = 4 * PARAM_TEXELS * 4 + 4 * 4
+	params[chord_h + 0] = -0.30
+	params[chord_h + 1] = half_chord
+	params[chord_h + 2] = -0.30
+	params[chord_h + 3] = -half_chord
 
 	var image: Image = Image.create(centers.size() * PARAM_TEXELS, 1, false, Image.FORMAT_RGBAF)
 	for texel in range(centers.size() * PARAM_TEXELS):
@@ -192,6 +214,26 @@ func _run() -> void:
 		edge_pixel.r, edge_pixel.g, edge_pixel.b, edge_pixel.a
 	])
 	_check(edge_pixel.r < 0.3, "membrane band must follow the flat contact face (r=%.3f)" % edge_pixel.r)
+
+	# 9) v0.59.1 契约：**共享弦不变式**。G/H 是 0.60r 的一对，真实弦都落在 x = 162。
+	#    两侧膜带各向内占 0.18r = 7.2px，合起来是 155..169 的一条连续带。
+	#    162±6 必须是膜带（暗）。若切面被按各自圆心平移（曾出现的 bug），
+	#    G 的切面跑到 166、H 跑到 158，156/168 就会落进细胞体（亮）→ 断言失败。
+	var shared_left: Color = captured.get_pixel(156, 250)
+	print("ShaderMembraneProbe: shared_left=(%.3f,%.3f,%.3f,%.3f)" % [
+		shared_left.r, shared_left.g, shared_left.b, shared_left.a
+	])
+	_check(shared_left.r < 0.3, "shared chord: G side must be membrane band, not body (r=%.3f)" % shared_left.r)
+	var shared_right: Color = captured.get_pixel(168, 250)
+	print("ShaderMembraneProbe: shared_right=(%.3f,%.3f,%.3f,%.3f)" % [
+		shared_right.r, shared_right.g, shared_right.b, shared_right.a
+	])
+	_check(shared_right.r < 0.3, "shared chord: H side must be membrane band, not body (r=%.3f)" % shared_right.r)
+	# 而两侧 0.55r 处必须还是细胞体：切面只落在弦上，不能把细胞整块吃掉。
+	var body_g: Color = captured.get_pixel(140, 250)
+	_check(body_g.r > 0.5, "G body must survive behind the shared chord (r=%.3f)" % body_g.r)
+	var body_h: Color = captured.get_pixel(184, 250)
+	_check(body_h.r > 0.5, "H body must survive behind the shared chord (r=%.3f)" % body_h.r)
 
 	print("ShaderMembraneProbe: checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)
