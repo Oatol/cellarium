@@ -106,8 +106,11 @@ Cell Lab 判据是「端点距 > 2·max(r)」，等价于中心距 > 3.2r。静�
 `NativeParityProbe OK (failures=0)`、`WorkerEngineProbe hash=3092226584 match=true`、
 `ShaderMembraneProbe 11/0`（+3 条弦裁剪断言）、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`。
 
-D 盘工程：`bin/windows/cellarium_native.windows.template_debug.x86_64.dll` 被运行中的编辑器占用，
-本轮只在工作区工程跑了闸门；**D 盘那份 DLL 需要关掉编辑器后覆盖一次**。
+D 盘工程：`bin/windows/cellarium_native.windows.template_debug.x86_64.dll` 在本轮改完时被运行中的
+编辑器占用，关掉编辑器后已覆盖，两处 DLL md5 一致（`f836ee02…`）。D 盘补跑：
+`SmokeTest 106/0`、`PhysicsStepParityProbe 2501/0`、`DivisionKickProbe 0`、`LinkDeriveProbe 0`、
+`NativeParityProbe OK`、`ContactChordProbe 25/0`（这条走真实 `CellRenderCache`，能确认新 DLL
+产出的弦是对的）、`ShaderMembraneProbe 11/0`。
 
 ---
 

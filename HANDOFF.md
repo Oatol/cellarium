@@ -61,7 +61,7 @@
 - `LINK_TEAR_RATIO 2.4 → 2.13`（= 3.2r，等价 Cell Lab「端点距 > 2·max(r)」）。
 - 菌落实测（77 细胞 / 68 连接，中心距 ÷ 半径和）：`min 0.038→0.100 p10 0.164→0.590 median 0.979→0.809 p90 2.048→1.187 max 2.721→1.552`。
 - 闸门：`SmokeTest SCRIPTS=106 FAILURES=0`、`PhysicsStepParityProbe 2501/0`、`DivisionKickProbe 0`（断言重写：settle 必须贴 `link_rest_base`）、`ShaderMembraneProbe 11/0`（+3 条弦裁剪断言）、`WorkerEngineProbe hash=3092226584` 不变，其余 parity/分裂/渲染探针全 0 失败。
-- **未处理**：D 盘工程 DLL 被运行中的编辑器占用，本轮只在工作区工程跑闸门；关掉编辑器后需覆盖 `D:\Tools\Godot_v4.7.2\project\cellarium\bin\windows\cellarium_native.windows.template_debug.x86_64.dll`。
+- **双工程已同步**：D 盘 `cellarium_native.windows.template_debug.x86_64.dll` 在本轮改完时被运行中的编辑器占用，关掉编辑器后已覆盖（两处 md5 一致 `f836ee02…`），D 盘补跑 `SmokeTest 106/0`、`PhysicsStepParityProbe 2501/0`、`DivisionKickProbe 0`、`ContactChordProbe 25/0`、`ShaderMembraneProbe 11/0` 全绿。
 
 **v0.58.0 — 静息距改回「表面相切」（2r）+ Space 不再杀菌（当前版本）**
 - **用户猜对了**：v0.57.0 之后连接的细胞还是挤成一坨（`BUG00004.png` 实测 1.21r）。真因是 Cell Lab 静息距公式 `r_a + r_b − 0.8·min + 2·link_l` 里 **`2·link_l` 整项被丢掉**——我们所有 `link_cells(...)` 都传 `offset = 0.0`，静息距只剩 `1.2r`（等半径两圆重叠 40%）。
