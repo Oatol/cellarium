@@ -1,11 +1,14 @@
 extends SceneTree
-## v0.52.0 渲染第二步原型闸门：验证 Godot 4 canvas_item shader 能用
-## MultiMesh 的 INSTANCE_CUSTOM 索引一张 RGBA32F 参数纹理，从单个 quad 里
-## 画出「被接触弦切平的膜 + 外轮廓 + 内膜环 + 核 + 细胞器」。
+## 渲染 shader 闸门：验证 Godot 4 canvas_item shader 能用 MultiMesh 的
+## INSTANCE_CUSTOM 索引一张 RGBA32F 参数纹理，从单个 quad 里画出
+## 「完整圆细胞体 + 粗膜带 + 内膜环 + 核 + 细胞器」。
 ##
-## 这是把 Cell Lab「每对象固定 6 顶点 + fragment 造形」搬到本项目的可行性前提。
+## v0.57.0：契约从「接触弦把膜切平」改成「**细胞是完整圆，重叠处两条膜弧自然交叉**」
+## （Cell Lab 官方版做法）。断言相应改为：圆内任意点都是 body 色、半径之外是背景、
+## 膜带画在半径内侧。
+##
 ## 需要真实窗口（headless 无渲染），像素断言全部程序化，不截图、不动鼠标。
-## 运行：Godot_v4.7.2-stable_win64_console.exe --path <project> --resolution 400x300 \
+## 运行：Godot_v4.7.2-stable_win64_console.exe --path <project> \
 ##        --script res://tools/ShaderMembraneProbe.gd
 
 const SHADER_PATH: String = "res://shaders/cell_membrane.gdshader"
@@ -46,15 +49,9 @@ func _run() -> void:
 	bg.size = Vector2(400, 300)
 	root.add_child(bg)
 
-	# 三个细胞：A 与 B 重叠（产生一条共享弦），C 独立。
-	var centers: Array[Vector2] = [Vector2(100, 100), Vector2(140, 100), Vector2(300, 200)]
-	var chords: Array = [
-		# A 的弦：radical line x=120 → 局部归一化 (0.5, ±0.866)
-		[[Vector2(0.5, -0.866), Vector2(0.5, 0.866)]],
-		# B 的弦：镜像
-		[[Vector2(-0.5, 0.866), Vector2(-0.5, -0.866)]],
-		[],
-	]
+	# 三个细胞：A 与 B 重叠 1.6r（产生两段交叉膜弧），C 独立。
+	# v0.57.0：B 原来放在 1.0r 处，B 的膜带正好压在 A 的圆心上，中心像素断言失效。
+	var centers: Array[Vector2] = [Vector2(100, 100), Vector2(164, 100), Vector2(300, 200)]
 	var params: PackedFloat32Array = PackedFloat32Array()
 	params.resize(centers.size() * PARAM_TEXELS * 4)
 	for i in range(centers.size()):
@@ -67,7 +64,7 @@ func _run() -> void:
 		params[base + 5] = OUTLINE.g
 		params[base + 6] = OUTLINE.b
 		params[base + 7] = OUTLINE.a
-		# 核与细胞器关闭：本闸门只验证膜裁剪与轮廓，避免与中心像素断言冲突。
+		# 核与细胞器关闭：本闸门只验证膜形状，避免与像素断言冲突。
 		params[base + 8] = 0.0
 		params[base + 9] = 0.0
 		params[base + 10] = 0.0
@@ -76,16 +73,6 @@ func _run() -> void:
 		params[base + 13] = 0.0
 		params[base + 14] = 0.0
 		params[base + 15] = 0.0
-		for chord_index in range(chords[i].size()):
-			var pair: Array = chords[i][chord_index]
-			# v0.56.0：每条弦独占一个 texel，不再 a.xy/b.zw 两两打包。
-			var offset: int = base + (4 + chord_index) * 4
-			var a: Vector2 = pair[0]
-			var b: Vector2 = pair[1]
-			params[offset + 0] = a.x
-			params[offset + 1] = a.y
-			params[offset + 2] = b.x
-			params[offset + 3] = b.y
 
 	var image: Image = Image.create(centers.size() * PARAM_TEXELS, 1, false, Image.FORMAT_RGBAF)
 	for texel in range(centers.size() * PARAM_TEXELS):
@@ -153,22 +140,29 @@ func _run() -> void:
 	_check(absf(bg_pixel.r - BG.r) < 0.06 and absf(bg_pixel.g - BG.g) < 0.06,
 		"far pixel must stay background (%.3f,%.3f)" % [bg_pixel.r, bg_pixel.g])
 
-	# 3) 弦裁剪：A 的右侧被切平在 x=120。x=118 落在切面上 → 必须是外轮廓色（暗）。
+	# 3) v0.57.0 契约：**细胞是完整圆**，不再被接触弦切平。
+	#    A 中心 (100,100) 半径 40，x=118 落在圆内 → 必须是 body 色（r 高）。
 	var clip_pixel: Color = captured.get_pixel(118, 100)
-	print("ShaderMembraneProbe: clip=(%.3f,%.3f,%.3f,%.3f)" % [
+	print("ShaderMembraneProbe: inside=(%.3f,%.3f,%.3f,%.3f)" % [
 		clip_pixel.r, clip_pixel.g, clip_pixel.b, clip_pixel.a
 	])
-	_check(clip_pixel.r < 0.35 and clip_pixel.g < 0.35,
-		"chord face must be drawn as outline (r=%.3f g=%.3f)" % [clip_pixel.r, clip_pixel.g])
+	_check(clip_pixel.r > 0.5, "cell must be a full circle, no chord clip (r=%.3f)" % clip_pixel.r)
 
-	# 4) 弦外侧（A 的 x=124 已在圆外或被切掉）不得再有 A 的红色。
-	var outside_pixel: Color = captured.get_pixel(124, 100)
+	# 4) 半径之外必须是背景：膜带外沿就是细胞边界，不得外溢。
+	var outside_pixel: Color = captured.get_pixel(100, 145)
 	print("ShaderMembraneProbe: outside=(%.3f,%.3f,%.3f,%.3f)" % [
 		outside_pixel.r, outside_pixel.g, outside_pixel.b, outside_pixel.a
 	])
-	_check(outside_pixel.r < 0.95, "clipped region must not keep full body color")
+	_check(outside_pixel.r < 0.2, "beyond radius must stay background (r=%.3f)" % outside_pixel.r)
 
-	# 5) 独立细胞 C 完整：中心是 body 色。
+	# 5) 膜是**粗带**：半径 0.9r 处（y=100-36）必须是 outline 色（暗）。
+	var band_pixel: Color = captured.get_pixel(100, 64)
+	print("ShaderMembraneProbe: band=(%.3f,%.3f,%.3f,%.3f)" % [
+		band_pixel.r, band_pixel.g, band_pixel.b, band_pixel.a
+	])
+	_check(band_pixel.r < 0.3, "membrane band must be drawn inside the rim (r=%.3f)" % band_pixel.r)
+
+	# 6) 独立细胞 C 完整：中心是 body 色。
 	var solo_pixel: Color = captured.get_pixel(300, 200)
 	_check(solo_pixel.r > 0.5, "standalone cell body must be visible (r=%.3f)" % solo_pixel.r)
 

@@ -7,7 +7,7 @@ const SHAPE: RefCounted = preload("res://scripts/core/data/CellShape.gd")
 const CATALOG: RefCounted = preload("res://scripts/rendering/CellVisualCatalog.gd")
 
 @export var command_bus_path: NodePath = ^"../../Simulation/CommandBus"
-@export var link_width: float = 2.2
+@export var link_width: float = 0.8
 @export var show_flow_pulse: bool = true
 
 var command_bus: Node = null
