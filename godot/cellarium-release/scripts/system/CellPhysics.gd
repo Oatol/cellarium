@@ -9,22 +9,24 @@ const COLLISION_ITERATIONS: int = 6
 const COLLISION_SOFTNESS: float = 1.0
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
-## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b)。
-## v0.58.0 起 `LINK_LENGTH_RATIO = 0.4` 让这一项被 `2·link_l` 精确抵消，
-## 静息距 = `r_a + r_b`，与接触排斥的 `contact = r_a + r_b` 同值。
+## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b) + 2·link_l。
+## v0.59.0 起位置约束直接用这个值当**中心距静止目标**（不再走端点距，端点距有退化分支）。
 const LINK_GAP_RATIO: float = 0.4
 ## v0.58.0：**此前把 Cell Lab 静息距公式里的 `2·link_l` 整项丢掉了**。
 ## 源码静息距 = `r_a + r_b − 0.8·min + 2·link_l`，其中 `link_l` 是连接自身长度
-## （Macro 版 `Cell.f(5)`，由 `clamp(Gene.o)` 派生，`Gene.o` 缺省 0.125）。
-## 我们所有 `link_cells` 调用都传 `offset = 0.0`，于是静息距只剩 `1.2r` ——
-## 两个等半径细胞重叠 40%，视觉上挤成一坨（`celllabshot/BUG00004.png` 实测 1.21r）。
+## （`Link.l`，建连时由 `Cell.a(5) = Gene.v[5]` 写入，钳制区间 `[0, 0.01]`，
+## 细胞基准半径 `Cell.a = sqrt(1.8e-4) ≈ 0.0134`，所以 `link_l / r ∈ [0, 0.75]`）。
 ##
-## 比例取 0.4 而不是 `Gene.o` 的 0.125：0.125 只把静息距抬到 1.45r（仍重叠 27%，
-## 见 `celllabshot/pair_1p45r.png` 中间那道透镜状交叠），与官方观感不符 ——
-## `celllabshot/ref_cells.png` 里相邻细胞的**填充圆是分离的**，只有膜环相切。
-## 取 0.4 时 `−0.8·min + 2·0.4·min` 精确抵消（同一双精度常量，浮点上严格为 0），
-## 静息距 = `r_a + r_b`，即「表面相切」，与接触排斥完全一致，两套约束不再打架。
-const LINK_LENGTH_RATIO: float = 0.4
+## v0.59.0 重新定值 —— 关键是**Cell Lab 的静止距不等于平衡距**：
+## 连接力把细胞拉向 `1.2r`（`link_l = 0` 时），同时**接触斥力（∝ 相交弦长²，即相交面积）
+## 把任意两个重叠的细胞推开，包括已连接的**。按源码两式联立（默认基因 `a(6) = 1`）
+## 解得等半径两细胞的平衡在 **≈1.5r**，这就是官方截图里「两个细胞压在一起、
+## 接触面被共享弦切平」的形态。
+##
+## 本项目连接对**跳过接触**（接触是位置投影而不是力，两套约束会互相顶，见 v0.55.0），
+## 因此不能靠联立得到平衡，只能把连接静息距直接取在平衡值上：`0.15 → 1.5r`。
+## 想更松/更紧只改这一个数；`0.4` 会得到 2r（表面相切、完全没有接触面）。
+const LINK_LENGTH_RATIO: float = 0.15
 ## v0.52.1：连接从「刚性 PBD 投影」换成软弹簧。Cell Lab 的连接力是
 ## `f = Δ·d35·d36·d32 + 端点相对速度·d32`，其中 d35 让偏离越大越硬、d32 除以
 ## max(linkCount) 让连接多的细胞更软。这里用位置空间的等价形式表达同一组性质：
@@ -42,13 +44,14 @@ const LINK_VELOCITY_DAMPING: float = 0.12
 const LINK_ROTATION_GAIN: float = 0.10
 const LINK_ROTATION_MAX_STEP: float = 0.08
 ## v0.52.1：过拉伸自动断连。Cell Lab 在「两侧端点距 > 2·max(r)」时删掉连接对
-## （`CellWorld` 约 1242 行），换成中心距约为 3.2r；Alien 的 `maxBindingDistance`
-## 默认 3.6（半径 1.0）也是同量级。
-## 阈值必须按**静止长度**而非直径来定，因为静止长度是 1.2r 而实际平衡距离由接触排斥
-## 顶到 2r（= 1.67 倍静止长度）。取 2.4 倍：比正常平衡高 44%，比 Cell Lab 的 2.67 倍略早。
-## 取 1.75 会在分裂瞬间误断（实测 `no_behavior_d0` 32 细胞丢 2 条连接）。
+## （`CellWorld` 约 1242 行）。端点距 = 中心距 − (arm_a + arm_b) = s − 1.2r（`link_l = 0`），
+## 故等价于中心距 > 3.2r。
+## v0.59.0：静止长度从 1.2r 改成 1.5r（平衡距），阈值同步改成 3.2r / 1.5r ≈ 2.13，
+## 与 Cell Lab 的中心距阈值一致。旧值 2.4 对应 3.6r，比 Cell Lab 松一档。
+## 阈值必须按**静止长度**而非直径来定，不能直接拿 r 的倍数写。
+## 取 1.75（= 2.6r）会在分裂瞬间误断（实测 `no_behavior_d0` 32 细胞丢 2 条连接）。
 ## <= 0 关闭撕裂。
-const LINK_TEAR_RATIO: float = 2.4
+const LINK_TEAR_RATIO: float = 2.13
 const SPATIAL_HASH_CELL_SIZE: float = 64.0
 const SPATIAL_HASH_SOFT_LIMIT: int = 16
 ## v0.30.0：扁平哈希键偏移。坐标经 64 单位取整后远小于该范围，int64 不会溢出。
@@ -172,9 +175,9 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 		if effective_cell_size < 1.0:
 			effective_cell_size = 1.0
 	var soft: float = clampf(softness, 0.0, 1.0)
-	# v0.58.0：连接对的静息距 = `r_a + r_b`，与这里的 `contact = r_a + r_b` 同值，
-	# 因此跳过接触只是省一次重复求解，不再改变平衡（v0.55.0 那版静息距 1.2r 与接触 2r
-	# 是互相打架的，跳过才勉强压住）。
+	# v0.59.0：连接对的静止距 = 1.5r，落在接触距 2r 之内，所以这条豁免仍然必要 ——
+	# 我们的接触是**位置投影**（单遍推开穿透的 50%），而 Cell Lab 的接触是**力**（∝ 相交面积，
+	# 在 2r 处平滑归零）。位置投影和连接弹簧同时作用会互相顶，力模型才能共存。
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
 	var linked: Dictionary = {}
@@ -493,13 +496,15 @@ static func derive_link_rest_lengths(cells: RefCounted, cell_radius: float) -> v
 		rest[link_index] = link_rest_base(radius_a, radius_b) + offsets[link_index]
 	cells.set("link_rest_length", rest)
 
-## v0.55.0：连接求解改为 **Cell Lab 端点模型**（`CellWorld` 约 1198-1280 行）。
-## 连接不再约束「中心距」，而是约束**两侧端点重合**：
-##   端点 = 中心 + (r - gap*min(r_a,r_b) + offset) 沿 `朝向 + 局部角`
-## 两侧局部角在建连时按当时朝向写死（Cell Lab `Adink.c/.d`），于是细胞一转，端点跟着转 ——
-## 连接因此对**朝向**产生约束。旧实现只存世界角且求解器根本不读它，连接退化成纯距离弹簧，
-## 这就是「链条屈曲成团」的结构性根因。
-## 位置部分仍是软弹簧 PBD（`stiffness * 硬化 * 连接数分摊`），旋转部分用小增益近似。
+## 连接求解（对照 `CellWorld` 约 1170-1280 行）。两侧**局部角**在建连时按当时朝向写死
+## （Cell Lab `Adink.c/.d`），于是细胞一转，臂跟着转 —— 连接因此对**朝向**产生约束。
+## 旧实现只存世界角且求解器根本不读它，连接退化成纯距离弹簧，这就是「链条屈曲成团」的结构性根因。
+##
+## v0.59.0：位置部分约束的是**中心距**，不是端点距。
+## Cell Lab 用「端点距」是因为它的端点重合解唯一（臂固定朝外、连接有长度）；我们照抄端点距时
+## 出现了退化分支 —— 两臂朝外、两细胞中心重合时「端点距 = arm_a + arm_b」同样成立，弹簧判定
+## 已到静止距，细胞却叠在同一个点上。中心距只有唯一解。朝向约束仍由反平行项负责。
+## 位置部分是软弹簧 PBD（`stiffness * 硬化 * 连接数分摊`），旋转部分用小增益近似。
 static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float = 7.0) -> void:
 	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
@@ -545,33 +550,33 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 			var step: float = clampf(err * 0.5 * gain, -LINK_ROTATION_MAX_STEP, LINK_ROTATION_MAX_STEP)
 			orientations[a] = fposmod(float(orientations[a]) + step, TAU)
 			orientations[b] = fposmod(float(orientations[b]) - step, TAU)
-			var dir_a: float = float(orientations[a]) + float(local_a[link_index])
-			var dir_b: float = float(orientations[b]) + float(local_b[link_index])
-			var ep_ax: float = pos_x[a] + cos(dir_a) * arm_a
-			var ep_ay: float = pos_y[a] + sin(dir_a) * arm_a
-			var ep_bx: float = pos_x[b] + cos(dir_b) * arm_b
-			var ep_by: float = pos_y[b] + sin(dir_b) * arm_b
-			var dx: float = ep_bx - ep_ax
-			var dy: float = ep_by - ep_ay
+			# v0.59.0：位置约束改成**中心距**（v0.55–v0.58 约束的是端点距）。
+			# 端点距约束有一个退化分支：两臂朝外时「端点距 = arm_a + arm_b」与「两细胞中心重合」
+			# 同时成立 —— 弹簧判定已到静止距，细胞却叠在同一个点上。实测 104 条连接里 10% 掉到
+			# 0.04~0.16 倍半径和，密排里就是「叠成一坨、分不开」。中心距约束只有唯一解，
+			# 退化分支消失；朝向仍由上面的反平行约束负责。
+			var dx: float = pos_x[b] - pos_x[a]
+			var dy: float = pos_y[b] - pos_y[a]
 			var distance: float = sqrt(dx * dx + dy * dy)
 			if distance <= 0.000001:
 				continue
-			var arm_sum: float = maxf(arm_a + arm_b, 0.000001)
-			var feature: float = LINK_HARDEN_RATIO * arm_sum
-			var hard: float = 1.0 + LINK_HARDEN_GAIN * (distance * distance) / (feature * feature)
+			var rest: float = maxf(arm_a + arm_b, 0.000001)
+			var error: float = distance - rest
+			var feature: float = LINK_HARDEN_RATIO * rest
+			var hard: float = 1.0 + LINK_HARDEN_GAIN * (error * error) / (feature * feature)
 			var k: float = minf(LINK_STIFFNESS * hard / float(max_count), 0.9)
 			var inverse: float = 1.0 / distance
 			var nx: float = dx * inverse
 			var ny: float = dy * inverse
-			var correction: float = distance * k * 0.5
+			var correction: float = error * k * 0.5
 			pos_x[a] += nx * correction
 			pos_y[a] += ny * correction
 			pos_x[b] -= nx * correction
 			pos_y[b] -= ny * correction
 	# 端点相对速度阻尼：Verlet 的 `pos - prev` 就是本 tick 速度，沿连接方向消减相对分量。
 	# 质心不变（两端等量反向），与 Cell Lab 力模型里 `(d29 - d27) * d32` 同向同效。
-	# v0.55.0：撕裂判据改成 Cell Lab 的**端点距**（等价于 `|epB - epA| > 2*max(r)`）：
-	# 端点距超过静止长度（= 两臂之和）的 `LINK_TEAR_RATIO` 倍即断开。
+	# v0.59.0：撕裂判据与位置约束一致，都用**中心距**（原来是端点距）。
+	# 端点距判据在退化分支下永不触发，等于没有撕裂。
 	var broken: PackedInt32Array = PackedInt32Array()
 	for link_index in range(count):
 		var a: int = link_a[link_index]
@@ -587,10 +592,9 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 		var offset: float = float(offsets[link_index]) if link_index < offsets.size() else 0.0
 		var arm_a: float = maxf(0.0, radius_a - gap + link_length + offset)
 		var arm_b: float = maxf(0.0, radius_b - gap + link_length + offset)
-		var dir_a: float = float(orientations[a]) + float(local_a[link_index])
-		var dir_b: float = float(orientations[b]) + float(local_b[link_index])
-		var dx: float = (pos_x[b] + cos(dir_b) * arm_b) - (pos_x[a] + cos(dir_a) * arm_a)
-		var dy: float = (pos_y[b] + sin(dir_b) * arm_b) - (pos_y[a] + sin(dir_a) * arm_a)
+		# v0.59.0：撕裂判据与位置约束一致，都用**中心距**（原来是端点距）。
+		var dx: float = pos_x[b] - pos_x[a]
+		var dy: float = pos_y[b] - pos_y[a]
 		var distance: float = sqrt(dx * dx + dy * dy)
 		var rest: float = arm_a + arm_b
 		if LINK_TEAR_RATIO > 0.0 and rest > 0.000001 and distance > LINK_TEAR_RATIO * rest:

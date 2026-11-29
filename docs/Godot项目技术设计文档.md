@@ -602,7 +602,7 @@ CPU 侧取值策略：**禁止每帧全量 `texture_get_data`**（会同步等�
 | 项 | 方案 |
 | --- | --- |
 | 积分 | Verlet：`p' = 2p − p_prev + a·dt²`，阻尼 0.98；无刚体、无 Godot 物理节点 |
-| 连接 | **v0.52.1 起为 Cell Lab 式软弹簧**（旧为刚性 PBD 投影，每轮消除一半误差，等价不可伸长的杆）：① 静止长度每 tick 由当前半径派生 —— 端点位于 `中心 + (r − 0.4·min(r_a,r_b) + link_l)` 沿连接方向，`link_l = LINK_LENGTH_RATIO·min(r_a,r_b)`；**v0.58.0 起 `LINK_LENGTH_RATIO = 0.4`，静息中心距 = `r_a + r_b`（表面相切，与接触距同值）**；持久量只有 `CellArray.link_offset`（建连时「超出该基准的分离量」），`link_rest_length` 是派生缓存。② 每 tick 2 轮软投影，每轮只消除 `LINK_STIFFNESS(0.55) × hard × share` 比例，`hard = 1 + 2Δ²/(2.5·rest)²`（偏离越大越硬，对应 Cell Lab `d35`），`share = 1/max(linkCount)`（连接越多越软，对应 `d32`）；另加端点相对速度阻尼 `LINK_VELOCITY_DAMPING(0.12)`（`pos − prev` 即本 tick 速度，两端等量反向 → 质心不变）。③ 过拉伸撕裂：中心距 > `LINK_TEAR_RATIO(2.4) × rest` 时断连，内核只返回升序索引，调用方倒序 `remove_link`。**阈值必须按正常平衡距离定**：v0.55–v0.57 静息长度 1.2r 但接触排斥把平衡顶到 2r = 1.67 倍，取 1.75 会在分裂瞬间误断；v0.58.0 起静息距 = 接触距，2.4 倍余量充足 |
+| 连接 | **v0.52.1 起为 Cell Lab 式软弹簧**（旧为刚性 PBD 投影，每轮消除一半误差，等价不可伸长的杆）：① 静止长度每 tick 由当前半径派生 —— `rest = arm_a + arm_b`，`arm = r − 0.4·min(r_a,r_b) + link_l`，`link_l = LINK_LENGTH_RATIO·min(r_a,r_b)`；**v0.59.0 起约束的是中心距，`LINK_LENGTH_RATIO = 0.15`，等半径静息中心距 = `1.5r`（= 连接力与接触斥力联立解出的平衡，见 §连接约束）**；持久量只有 `CellArray.link_offset`（建连时「超出该基准的分离量」），`link_rest_length` 是派生缓存。② 每 tick 2 轮软投影，每轮只消除 `LINK_STIFFNESS(0.55) × hard × share` 比例，`hard = 1 + 2Δ²/(2.5·rest)²`（偏离越大越硬，对应 Cell Lab `d35`），`share = 1/max(linkCount)`（连接越多越软，对应 `d32`）；另加端点相对速度阻尼 `LINK_VELOCITY_DAMPING(0.12)`（`pos − prev` 即本 tick 速度，两端等量反向 → 质心不变）。③ 过拉伸撕裂：中心距 > `LINK_TEAR_RATIO(2.13) × rest` 时断连（= `3.2r`，等价于 Cell Lab「端点距 > 2·max(r)」），内核只返回升序索引，调用方倒序 `remove_link`。**阈值必须按静止长度定**：v0.55–0.57 静息 1.2r 时取 1.75 会在分裂瞬间误断 |
 | 碰撞 | 空间哈希网格边长按 `2 × cell_radius × 存活细胞最大半径倍率` 自动推导（v0.47.0 起，旧为写死 64），仅查 3×3 邻格；所有活细胞（含同生物内部）按同一半径分离。**v0.47.0 起为 Cell Lab 式单轮软弹力**：每对只推开 `穿透 × 0.5 × stiffness × softness`，不迭代、不重建网格、不物化 pair 列表，剩余穿透留给后续 tick 松弛；旧「6 轮位置修正 + 每 3 轮重建 pair」保留为回滚路径 |
 | 边界 | 圆形皿壁与地形 mask：位置投影回合法区域，法向速度衰减 |
 | 复杂度 | 建表 O(n)，邻域查询 O(n·k)，k 为单格平均密度（软上限 16，超出分网格） |
@@ -646,20 +646,26 @@ if (motherGene.makeAdhesin && 20 > cell.linkCount && 20 > cell2.linkCount) { 新
 
 1. `CellArray` 用 `link_local_a` / `link_local_b` 取代 `link_angle`：`local_a = 建连方向(a→b) − a 的朝向`、
    `local_b = 建连方向(b→a) − b 的朝向`，归一到 `(−π, π]`；`get_link_angle()` 由局部角派生。
-2. `_solve_links` / `step_verlet_and_links` 用**端点弹簧**：端点 =
-   `pos + (r − 0.4·min(r_a,r_b) + link_l + offset)·(cos(朝向 + 局部角), sin(...))`；
-   静止点 = 两端点重合。`link_l = LINK_LENGTH_RATIO · min(r_a,r_b)` 是连接自身长度
+2. `_solve_links` / `step_verlet_and_links` 用**中心距弹簧**：`rest = arm_a + arm_b`，
+   `arm = r − 0.4·min(r_a,r_b) + link_l + offset`，`link_l = LINK_LENGTH_RATIO · min(r_a,r_b)`
    （Cell Lab `Cell.f(5)`，由 `clamp(Gene.o)` 派生）。
-   **v0.58.0 定案：`LINK_LENGTH_RATIO = 0.4`，`−0.8·min + 2·0.4·min` 精确抵消，
-   静息中心距 = `r_a + r_b`，即「表面相切」**（v0.55–v0.57 漏掉了 `2·link_l` 整项，
-   只剩 1.2r，两枚等半径细胞重叠 40%，圆环交叉成一坨）。
+   **v0.59.0 定案：约束中心距，不约束端点距。** Cell Lab 的端点式 `|epB − epA| = arm_a + arm_b`
+   有一个合法退化解 —— 两臂朝外、两中心重合时端点距同样等于 `arm_a + arm_b`，弹簧判定
+   「已到静止距」，细胞叠在同一个点（实测中心距 0.50 / 半径和 13.3，`ep_d = 13.77 ≈ rest`）。
+   中心距只有唯一解，退化分支消失；朝向仍由反平行项负责（见下）。
+   **v0.59.0 定案：`LINK_LENGTH_RATIO = 0.15`，等半径静息中心距 = `1.5r`。**
+   Cell Lab 的**静止距 ≠ 平衡距**：连接力拉向 `1.2r`，接触斥力（∝ 相交面积，对已连接细胞
+   同样生效）把细胞推开，两式联立解出等半径平衡 **1.507r**（见 `CHANGELOG.md` v0.59.0 §2
+   的数值表）。本项目连接对跳过接触，只能把静息距直接取在平衡值上。v0.58.0 的 `0.4`（2r）
+   依据是引导页图标而非游戏内画面，已作废。
    `link_rest_length` 降级为派生缓存（`derive_link_rest_lengths` 每 tick 重算），持久量只有 `link_offset`。
 3. 原生内核签名 16 → **22 参**（多 `local_a` / `local_b` / `rotation_gain` / `rotation_max_step`，
    回写 `orientation`）；`PhysicsStepParityProbe` 改为直接调用真实 `CellPhysics.step()` 作参考。
 4. `SCHEMA_VERSION` 9 → 10：新档存局部角 + `free_slots`；schema ≤ 9 的旧档用 `link_angle`
    （或恢复出的位置）反推两侧局部角，读档不突变。
-5. `LINK_TEAR_RATIO` 的语义随之从「中心距倍数」变成「**端点距**倍数」，`SplitBandProbe` /
-   `DivisionKickProbe` 基线已重测（见 `CHANGELOG.md` v0.55.0 §3）。
+5. `LINK_TEAR_RATIO` 是**静止长度**的倍数（不是半径的倍数）。v0.59.0 起 `2.13`，
+   对应中心距 `3.2r`，与 Cell Lab「端点距 > 2·max(r)」等价。`SplitBandProbe` /
+   `DivisionKickProbe` 基线已重测（见 `CHANGELOG.md` v0.59.0 §4）。
 
 **角约束（PBD 近似，`LINK_ROTATION_GAIN = 0.10` / `LINK_ROTATION_MAX_STEP = 0.08`）**：
 
@@ -671,10 +677,10 @@ Cell Lab 用真实力矩 `d41 = cross(arm_a, arm_b)`（细胞有转动惯量）�
 （v0.55.0 实测 `chain_nobehavior` span_y 0→3.3、elongation 83→12）。反平行约束与端点
 位置无关，且必须在弹簧之前、不能被 `distance ≈ 0` 的早退跳过。
 
-**接触豁免**：`resolve_collisions_soft` 跳过**已连接**细胞对。v0.58.0 起静息中心距 =
-`r_a + r_b`，与接触距同值，跳过只是省一次重复求解，不再改变平衡（v0.55–v0.57 的 1.2r
-落在接触距 2r 之内，那三版里弹簧与接触是真的在互相顶）。「不得重叠」这条断言仍然只能约束
-**未连接**的细胞对（`SmokeTest` 的 `_min_unlinked_alive_distance`）。
+**接触豁免**：`resolve_collisions_soft` 跳过**已连接**细胞对。v0.59.0 起静息中心距 = `1.5r`，
+落在接触距 `2r` 之内，所以这条豁免**仍然是必要的**：我们的接触是**位置投影**，
+Cell Lab 的接触是**力**（∝ 相交面积，在 `2r` 处平滑归零），位置投影与连接弹簧同时作用会互相顶。
+「不得重叠」这条断言仍然只能约束**未连接**的细胞对（`SmokeTest` 的 `_min_unlinked_alive_distance`）。
 
 **容量不变式（v0.55.0，`tools/CellSlotReuseProbe.gd` 常驻闸门）**：
 
@@ -723,20 +729,27 @@ Cell Lab 用真实力矩 `d41 = cross(arm_a, arm_b)`（细胞有转动惯量）�
   密集组织里第 5 个邻居起没有切边。`ContactChordProbe` 用「1 圈 + 1.6s 外圈共 12 邻居」
   断言解出 12 条互不重复的弦，并解析 shader 源码核对槽位常量与探针约定一致。
 
-**细胞膜外观契约（v0.57.0，`tools/ShaderMembraneProbe.gd` 常驻闸门）**：
+**细胞膜外观契约（v0.59.0 定案，`tools/ShaderMembraneProbe.gd` 常驻闸门）**：
 
-> **每个细胞是完整圆，重叠处是两条膜弧自然交叉；不做相交弦裁剪。**
+> **有弦数据就按共享弦切平，没有弦数据就是完整圆。两条都必须验。**
 
-- 参考基准是 Cell Lab 官方版（`celllabshot/cell_lab官方版分裂预览.mp4`）：细胞为完整圆，
-  膜是**向内占 0.18r 的实心带**，外沿即细胞边界；两细胞重叠时两段膜弧交叉，没有平切壁。
-- v0.55.0 把平衡中心距从 2r 改到 1.2r 后，相交弦位置从 `1.0r`（正好切线）变成 `0.6r`
-  （深切进细胞内部）。此时「按弦裁剪」必然把每个细胞切成**内切多边形**，密排时整片变成
-  蜂窝/碎玻璃（`celllabshot/BUG00002.png` / `BUG00003.png`）。弦数据本身正确
-  （实测 `|弦中点|` 与中心距严格吻合），是机制与嵌入深度不相容。
-- 弦数据仍由原生侧生成：`CellPolygonBatchRenderer` 的 GDScript 兜底路径与 `PreviewWorld`
-  快照在用；**渲染 shader 不再消费弦槽位**。
-- 闸门断言：圆心与圆内任意点必须是 body 色（不得被弦切平）、半径之外必须是背景、
-  膜带画在半径内侧（`0.9r` 处是 outline 色）。
+- Cell Lab 的接触面是一条**严格的平直边界**：`CellWorld.d(int)` 按 Heron 相交式算出**一条公共弦**，
+  写进两个细胞各自的 `A[]`，双方共享同一对端点，每个细胞在自己那一侧被切平；渲染时用这些
+  端点做多边形顶点、相邻顶点之间做**解析圆弧插值**，fragment 再丢掉解析圆外的像素。
+  所以可见形状是「圆弧 + 直边」，不是多边形，也不是两个圆各自相切。
+- 本项目的等价解析形式：`sd = max(圆, 每条弦的半平面)`，膜带/内膜/核/细胞器全部跟着 `sd` 走，
+  平直边上也有膜。空槽位（全 0）在 `half_plane()` 里返回 `-1e9`，不参与裁剪。
+- **v0.57.0 删掉弦裁剪是错的**。当时观察到的「切成内切多边形」根因不是裁剪，是**静息距只有 1.2r**
+  （重叠 40%，弦几乎穿过圆心）。静息距回到 1.5r 后切面落在圆心外 0.75r，接触面宽 1.32r
+  （占直径 66%），切出来是正常的「圆弧 + 直边」。
+- **静息距与弦裁剪是一套的，不要单独改其中一个**：改静息距就改变了重叠深度，重叠深度决定了
+  切面位置；只改一边必然回到「内切多边形」或「完全没有接触面」。
+- 弦数据由原生 `CellRenderCache` 生成并写进参数纹理槽位 `4..15`（`CellPolygonBatchRenderer`
+  的 GDScript 兜底路径与 `PreviewWorld` 快照另有一套同源实现）。
+- 闸门断言：① 无弦的 A/B 重叠 1.6r 时，圆内任意点都是 body 色；② 写了弦的 C 在弦外必须是背景，
+  且切边是**直线**（同一 x、不同 y 两点都必须是背景）；③ 切边上有膜带；④ 半径之外是背景；
+  ⑤ 膜带画在半径内侧（`0.9r` 处是 outline 色）。**只有「无弦 = 完整圆」这一条的话，
+  shader 完全不读弦也能过闸门** —— v0.57.0 就是这么把机制漏掉的。
 
 **分裂预览指示器（v0.54.0，对齐 Cell Lab 官方版）**：
 

@@ -5,9 +5,10 @@ extends SceneTree
 ## 这里直接量出来，不靠推断：分裂瞬间与之后每 tick 的中心距，除以两细胞半径之和。
 ##   - 比值 0.2  = 出生位置（Cell Lab `d8 = r*0.05*2`，各偏 0.1r）
 ##   - 比值 1.0  = 刚好相切
-##   - 比值 1.2  = Cell Lab 黏附连接的静止距离（`r_a + r_b - 0.8*min`）
-## 判据：如果 t=0 之后的前几 tick 里比值单调爬升且没有超过 1.0，就说明「没有弹开」；
-## 弹开意味着比值先冲过 1.0 再回落（或至少接近 1.0）。
+##   - 比值 0.75 = v0.59.0 的连接静息距（1.5r，等半径时除以半径和 = 0.75）
+## 判据：出生后先冲高再回落到**静息距**，回落点必须贴近 `link_rest_base` 算出来的值。
+## 注意比值是「除以半径和」，所以 1.5r 的静息距对应 0.75，不是 1.5 —— 别再把这两个
+## 归一化搞混（v0.58.0 把 2r 的静息距当成 1.0 就是同一个混淆）。
 ##
 ## 用法：console.exe --headless --path <proj> --script res://tools/DivisionKickProbe.gd
 
@@ -32,10 +33,17 @@ func _initialize() -> void:
 	if float(glued.get("birth", 0.0)) > 0.35:
 		failures += 1
 		print("DIV_KICK: FAIL birth distance too large (%.3f), no room to pop" % float(glued.get("birth", 0.0)))
-	# 之后必须真的分开到接近相切，否则视觉上就是「原地分裂」。
-	if float(glued.get("settle", 0.0)) < 0.90:
+	# 必须真的弹开过：峰值要明显高于静息距，否则视觉上就是「原地分裂」。
+	var expected: float = float(glued.get("expected", 0.75))
+	if float(glued.get("peak", 0.0)) < expected + 0.10:
 		failures += 1
-		print("DIV_KICK: FAIL daughters never separate (settle=%.3f)" % float(glued.get("settle", 0.0)))
+		print("DIV_KICK: FAIL no pop, peak=%.3f expected_rest=%.3f" % [
+			float(glued.get("peak", 0.0)), expected])
+	# 回落点必须贴着静息距（等半径 = 0.75）。偏太多说明连接弹簧没收敛或静息距算错。
+	if absf(float(glued.get("settle", 0.0)) - expected) > 0.06:
+		failures += 1
+		print("DIV_KICK: FAIL settle=%.3f not at rest=%.3f" % [
+			float(glued.get("settle", 0.0)), expected])
 	print("DIV_KICK: RESULT failures=%d" % failures)
 	quit(0 if failures == 0 else 1)
 
@@ -111,6 +119,12 @@ func _run_case(label: String, glue: bool) -> Dictionary:
 	result["series"] = series
 	result["peak"] = peak
 	result["settle"] = series[series.size() - 1] if series.size() > 0 else 0.0
+	# 静息距也用同一个归一化（除以半径和）表达，闸门直接和它比。
+	var physics: Script = load("res://scripts/system/CellPhysics.gd") as Script
+	var base: float = maxf(1.0, float(_radius_base))
+	var ra: float = base * clampf(float(cells.call("get_radius_scale", 0)), 0.05, 2.0)
+	var rb: float = base * clampf(float(cells.call("get_radius_scale", 1)), 0.05, 2.0)
+	result["expected"] = float(physics.call("link_rest_base", ra, rb)) / maxf(0.0001, ra + rb)
 	instance.queue_free()
 	await process_frame
 	return result

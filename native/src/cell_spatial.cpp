@@ -16,12 +16,14 @@ constexpr int64_t FLAT_KEY_SPAN = 2000001;
 // v0.48.0: 环境场通道数（营养/温度/氧气/光照/信号），与 EnvironmentField.CHANNEL_COUNT 对齐。
 constexpr int CHANNEL_COUNT_FOR_SAMPLING = 5;
 // v0.58.0: Cell Lab 静息距公式 `r_a + r_b - 0.8*min + 2*link_l` 里的 `link_l` 比例。
-// 此前整项被丢掉，静息距只剩 1.2r，两细胞重叠 40%（填充圆糊成一坨）。
-// 取 0.4（不是 `Gene.o` 缺省 0.125）：`-0.8*min + 2*0.4*min` 精确抵消，静息距 = `r_a + r_b`，
-// 即「表面相切」，与接触排斥的 `contact = r_a + r_b` 同值。
-// **必须与 `CellPhysics.LINK_LENGTH_RATIO` 相等** —— 0.4 是二进制精确值，只要两边常量
-// 一致、求和顺序一致，逐位 parity 就成立（`PhysicsStepParityProbe` 守着）。
-constexpr double kLinkLengthRatio = 0.4;
+// `Link.l` 建连时由 `Cell.a(5) = Gene.v[5]` 写入，钳制 [0, 0.01]，细胞基准半径 ≈0.0134
+// → `link_l / r ∈ [0, 0.75]`。
+// v0.59.0 取 0.15 → 静止距 = 1.5r：Cell Lab 的静止距（link_l = 0 时 1.2r）不是平衡距，
+// 平衡由连接力与接触斥力（∝ 相交面积，对已连接细胞同样生效）联立决定，等半径两细胞 ≈1.5r。
+// 本项目连接对跳过接触，只能把静止距直接取在平衡值上。
+// **必须与 `CellPhysics.LINK_LENGTH_RATIO` 相等** —— 0.15 是二进制精确值（0.1499999…），
+// 只要两边常量字面量一致、求和顺序一致，逐位 parity 就成立（`PhysicsStepParityProbe` 守着）。
+constexpr double kLinkLengthRatio = 0.15;
 // Guard against pathologically sparse positions making the flat grid huge.
 constexpr int64_t MAX_FLAT_GRID_CELLS = 4'000'000;
 
@@ -466,8 +468,9 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 		grid.for_each_neighbor(cx, cy, [&](int32_t bv) {
 			const int b = static_cast<int>(bv);
 			if (b <= a) return;
-			// v0.58.0：连接对的静息距 = `r_a + r_b`，与这里的 `contact = r_a + r_b` 同值，
-			// 跳过只是省一次重复求解，不再改变平衡（v0.55.0 那版静息距 1.2r 与接触 2r 互相打架）。
+			// v0.59.0：连接对静止距 = 1.5r，落在接触距 2r 之内，这条豁免仍然必要 ——
+			// 我们的接触是**位置投影**，Cell Lab 的接触是**力**（∝ 相交面积，2r 处平滑归零）。
+			// 位置投影与连接弹簧同时作用会互相顶，只有力模型才能共存。
 			if (linked.has(a, b)) return;
 			const double dx = static_cast<double>(px[b]) - static_cast<double>(px[a]);
 			const double dy = static_cast<double>(py[b]) - static_cast<double>(py[a]);
@@ -594,22 +597,18 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 				next_orientation.set(a, static_cast<float>(rot_a));
 				next_orientation.set(b, static_cast<float>(rot_b));
 			}
-			const double dir_a = static_cast<double>(next_orientation[a]) +
-					static_cast<double>(local_a[link_index]);
-			const double dir_b = static_cast<double>(next_orientation[b]) +
-					static_cast<double>(local_b[link_index]);
-			const double ep_ax = static_cast<double>(next_pos_x[a]) + std::cos(dir_a) * arm_a;
-			const double ep_ay = static_cast<double>(next_pos_y[a]) + std::sin(dir_a) * arm_a;
-			const double ep_bx = static_cast<double>(next_pos_x[b]) + std::cos(dir_b) * arm_b;
-			const double ep_by = static_cast<double>(next_pos_y[b]) + std::sin(dir_b) * arm_b;
-			const double dx = ep_bx - ep_ax;
-			const double dy = ep_by - ep_ay;
+			// v0.59.0：位置约束改成**中心距**（v0.55–v0.58 约束端点距）。端点距约束有退化分支：
+			// 两臂朝外时「端点距 = arm_a + arm_b」与「两细胞中心重合」同时成立 —— 弹簧认为已到
+			// 静止距，细胞却叠在同一个点上。中心距约束只有唯一解。朝向仍由上面的反平行约束负责。
+			const double dx = static_cast<double>(next_pos_x[b]) - static_cast<double>(next_pos_x[a]);
+			const double dy = static_cast<double>(next_pos_y[b]) - static_cast<double>(next_pos_y[a]);
 			const double distance = std::sqrt(dx * dx + dy * dy);
 			if (distance <= 0.000001) continue;
-			const double arm_sum = (arm_a + arm_b) > 0.000001 ? (arm_a + arm_b) : 0.000001;
-			// 非线性硬化：偏离越大越硬（Cell Lab d35 = 1 + 2Δ²/0.0036，特征长度约 3r）。
-			const double feature = harden_ratio * arm_sum;
-			const double hard = 1.0 + harden_gain * (distance * distance) / (feature * feature);
+			const double rest = (arm_a + arm_b) > 0.000001 ? (arm_a + arm_b) : 0.000001;
+			const double error = distance - rest;
+			// 非线性硬化：偏离越大越硬（Cell Lab d35 = 1 + 2Δ²/0.0036，Δ 就是 |中心距 − 静止距|）。
+			const double feature = harden_ratio * rest;
+			const double hard = 1.0 + harden_gain * (error * error) / (feature * feature);
 			// 连接数分摊：一个细胞连得越多，单条连接越软（Cell Lab d32 除以 max(linkCount)）。
 			const int count_a = (a < link_count_size) ? static_cast<int>(link_counts[a]) : 1;
 			const int count_b = (b < link_count_size) ? static_cast<int>(link_counts[b]) : 1;
@@ -620,14 +619,14 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 			const double inverse = 1.0 / distance;
 			const double nx = dx * inverse;
 			const double ny = dy * inverse;
-			const double correction = distance * k * 0.5;
+			const double correction = error * k * 0.5;
 			next_pos_x.set(a, static_cast<float>(static_cast<double>(next_pos_x[a]) + nx * correction));
 			next_pos_y.set(a, static_cast<float>(static_cast<double>(next_pos_y[a]) + ny * correction));
 			next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * correction));
 			next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * correction));
 		}
 	}
-	// 端点相对速度阻尼 + 过拉伸撕裂。撕裂判据用**端点距**（Cell Lab `|epB-epA| > 2·max(r)`）。
+	// 端点相对速度阻尼 + 过拉伸撕裂。v0.59.0：撕裂判据与位置约束一致，都用**中心距**。
 	PackedInt32Array break_links;
 	for (int link_index = 0; link_index < link_total; ++link_index) {
 		const int a = link_a[link_index];
@@ -648,14 +647,8 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		double arm_b = radius_b - gap + link_length + offset;
 		if (arm_a < 0.0) arm_a = 0.0;
 		if (arm_b < 0.0) arm_b = 0.0;
-		const double dir_a = static_cast<double>(next_orientation[a]) +
-				static_cast<double>(local_a[link_index]);
-		const double dir_b = static_cast<double>(next_orientation[b]) +
-				static_cast<double>(local_b[link_index]);
-		const double dx = (static_cast<double>(next_pos_x[b]) + std::cos(dir_b) * arm_b) -
-				(static_cast<double>(next_pos_x[a]) + std::cos(dir_a) * arm_a);
-		const double dy = (static_cast<double>(next_pos_y[b]) + std::sin(dir_b) * arm_b) -
-				(static_cast<double>(next_pos_y[a]) + std::sin(dir_a) * arm_a);
+		const double dx = static_cast<double>(next_pos_x[b]) - static_cast<double>(next_pos_x[a]);
+		const double dy = static_cast<double>(next_pos_y[b]) - static_cast<double>(next_pos_y[a]);
 		const double distance = std::sqrt(dx * dx + dy * dy);
 		const double rest = arm_a + arm_b;
 		if (tear_ratio > 0.0 && rest > 0.000001 && distance > tear_ratio * rest) {

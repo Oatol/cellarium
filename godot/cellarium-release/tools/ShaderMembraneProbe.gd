@@ -1,11 +1,12 @@
 extends SceneTree
 ## 渲染 shader 闸门：验证 Godot 4 canvas_item shader 能用 MultiMesh 的
 ## INSTANCE_CUSTOM 索引一张 RGBA32F 参数纹理，从单个 quad 里画出
-## 「完整圆细胞体 + 粗膜带 + 内膜环 + 核 + 细胞器」。
+## 「圆细胞体 + 粗膜带 + 内膜环 + 核 + 细胞器 + 共享弦切平的接触面」。
 ##
-## v0.57.0：契约从「接触弦把膜切平」改成「**细胞是完整圆，重叠处两条膜弧自然交叉**」
-## （Cell Lab 官方版做法）。断言相应改为：圆内任意点都是 body 色、半径之外是背景、
-## 膜带画在半径内侧。
+## v0.59.0 契约：**有弦数据就切平，没有弦数据就是完整圆**。两条都要验：
+##   - A/B 重叠但不写弦 → 完整圆（弦槽位全 0 时 `half_plane` 返回 -1e9，不参与裁剪）
+##   - C 写一条弦 → 弦外那一段被切掉，切边上有膜带
+## 只有第一条的话，「shader 完全不读弦」也能过闸门 —— v0.57.0 就是这么漏掉机制的。
 ##
 ## 需要真实窗口（headless 无渲染），像素断言全部程序化，不截图、不动鼠标。
 ## 运行：Godot_v4.7.2-stable_win64_console.exe --path <project> \
@@ -49,7 +50,8 @@ func _run() -> void:
 	bg.size = Vector2(400, 300)
 	root.add_child(bg)
 
-	# 三个细胞：A 与 B 重叠 1.6r（产生两段交叉膜弧），C 独立。
+	# 三个细胞：A 与 B 重叠 1.6r 但**不写弦**（验证「无弦 = 完整圆」），
+	# C 独立并写一条弦（验证「有弦 = 切平 + 切边有膜」）。
 	# v0.57.0：B 原来放在 1.0r 处，B 的膜带正好压在 A 的圆心上，中心像素断言失效。
 	var centers: Array[Vector2] = [Vector2(100, 100), Vector2(164, 100), Vector2(300, 200)]
 	var params: PackedFloat32Array = PackedFloat32Array()
@@ -73,6 +75,14 @@ func _run() -> void:
 		params[base + 13] = 0.0
 		params[base + 14] = 0.0
 		params[base + 15] = 0.0
+	# C（index 2）写一条弦：把圆在 x = 300 + 32 处切平。
+	# 半径 40、弦心距 32 → h = 24 → 端点相对圆心 (32, ±24)，除以半径 40 得 (0.8, ±0.6)。
+	# 这与原生 `circle_chord_local()` 的输出归一化一致（端点除以本细胞半径）。
+	var chord_base: int = 2 * PARAM_TEXELS * 4 + 4 * 4
+	params[chord_base + 0] = 0.8
+	params[chord_base + 1] = -0.6
+	params[chord_base + 2] = 0.8
+	params[chord_base + 3] = 0.6
 
 	var image: Image = Image.create(centers.size() * PARAM_TEXELS, 1, false, Image.FORMAT_RGBAF)
 	for texel in range(centers.size() * PARAM_TEXELS):
@@ -165,6 +175,23 @@ func _run() -> void:
 	# 6) 独立细胞 C 完整：中心是 body 色。
 	var solo_pixel: Color = captured.get_pixel(300, 200)
 	_check(solo_pixel.r > 0.5, "standalone cell body must be visible (r=%.3f)" % solo_pixel.r)
+
+	# 7) v0.59.0 契约：**写了弦就要切平**。C 的弦在 x=332（圆心 300 + 0.8*40）。
+	#    (338,200) 距圆心 38 < 40，本来在圆内，被弦切掉后必须是背景。
+	var cut_pixel: Color = captured.get_pixel(338, 200)
+	print("ShaderMembraneProbe: cut=(%.3f,%.3f,%.3f,%.3f)" % [
+		cut_pixel.r, cut_pixel.g, cut_pixel.b, cut_pixel.a
+	])
+	_check(cut_pixel.r < 0.2, "chord must clip the cap beyond the shared chord (r=%.3f)" % cut_pixel.r)
+	# 切边是**直线**：同样在弦外、但 y 偏移 10 像素处也必须是背景。
+	var cut_pixel2: Color = captured.get_pixel(338, 190)
+	_check(cut_pixel2.r < 0.2, "chord cut must be a straight edge, not an arc (r=%.3f)" % cut_pixel2.r)
+	# 8) 切边上也要有膜带：弦内 6 像素（x=326）落在 sd∈[-0.18,0] 的膜带里，应是暗色。
+	var edge_pixel: Color = captured.get_pixel(326, 200)
+	print("ShaderMembraneProbe: cut_band=(%.3f,%.3f,%.3f,%.3f)" % [
+		edge_pixel.r, edge_pixel.g, edge_pixel.b, edge_pixel.a
+	])
+	_check(edge_pixel.r < 0.3, "membrane band must follow the flat contact face (r=%.3f)" % edge_pixel.r)
 
 	print("ShaderMembraneProbe: checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)
