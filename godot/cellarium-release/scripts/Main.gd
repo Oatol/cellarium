@@ -5,6 +5,15 @@ extends Node2D
 const FrameProfiler: RefCounted = preload("res://scripts/system/FrameProfiler.gd")
 const WorkerSimEngineScript: RefCounted = preload("res://scripts/system/WorkerSimEngine.gd")
 
+## v0.58.0：工具快捷键。键位真源是 `ToolCatalog.tools()[].key`，这里只做 keycode → key 的映射。
+## 不含 1/2/3/4 —— 那几个留给倍速（§6.5）；`SmokeTest` 断言两边逐条对齐，
+## 面板上显示什么键、按下去就必须是什么键。
+const TOOL_HOTKEYS: Dictionary = {
+	KEY_Z: "Z", KEY_C: "C", KEY_V: "V",
+	KEY_4: "4", KEY_5: "5", KEY_6: "6", KEY_7: "7", KEY_8: "8", KEY_9: "9",
+	KEY_0: "0", KEY_Q: "Q", KEY_W: "W", KEY_E: "E", KEY_R: "R", KEY_X: "X",
+}
+
 @export var tick_core_path: NodePath = ^"Simulation/TickCore"
 @export var command_bus_path: NodePath = ^"Simulation/CommandBus"
 @export var environment_path: NodePath = ^"Simulation/EnvironmentManager"
@@ -64,6 +73,9 @@ func _ready() -> void:
 	if organism_manager != null:
 		organism_manager.set("environment_manager", environment_manager)
 		organism_manager.set("tick_core", tick_core)
+	_forbid_button_focus(self)
+	if not get_tree().node_added.is_connected(_on_node_added_forbid_focus):
+		get_tree().node_added.connect(_on_node_added_forbid_focus)
 	_setup_agent_bridge()
 	if create_demo_organism and organism_manager != null and int(organism_manager.call("get_organism_count")) == 0:
 		var genome_script: Script = load("res://scripts/core/data/Genome.gd") as Script
@@ -83,6 +95,20 @@ func _ready() -> void:
 	if threaded_simulation_enabled:
 		start_threaded_simulation()
 	print("[cellarium] boot ok basal_autonomy=", get_basal_autonomy())
+
+## v0.58.0：**任何按钮都不得抢键盘焦点**。Godot 的 `ui_accept` 默认绑 Space/Enter，
+## 可聚焦按钮一旦拿到焦点（点过一次就会拿到），之后每次按 Space 都会把「按下我」
+## 送给它 —— 用户点过一次「培养基灭菌」后，按住 Space 想暂停就顺带把皿里细胞全清了。
+## 这里在场景就绪时扫一遍，并挂 `node_added` 覆盖之后动态创建的按钮（DevEditorPanel 等）。
+func _forbid_button_focus(node: Node) -> void:
+	if node is BaseButton:
+		(node as BaseButton).focus_mode = Control.FOCUS_NONE
+	for child in node.get_children():
+		_forbid_button_focus(child)
+
+func _on_node_added_forbid_focus(node: Node) -> void:
+	if node is BaseButton:
+		(node as BaseButton).focus_mode = Control.FOCUS_NONE
 
 func _setup_agent_bridge() -> void:
 	## AgentBridge 默认关闭；显式启用时绑定依赖并设置权限/token（§7.2）。
@@ -342,6 +368,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			tick_core.call("clear_carry")
 			_set_status("倍速 → %s× · LOD %d" % [str(speed_value), int(tick_core.call("get_lod_level"))])
 			return
+		# v0.58.0：工具快捷键按 ToolCatalog 的 `key` 字段分发。
+		# 1/2/3/4 是倍速（§6.5），所以工具键位避开它们（前三个工具用 Z/C/V）。
+		# 此前工具根本没有键盘入口 —— 只是按钮抢了焦点后 Space（ui_accept）把它连带触发了，
+		# 用户才会觉得「按住空格会暂停顺带杀菌」。
+		if not key_event.shift_pressed:
+			var tool_key: String = str(TOOL_HOTKEYS.get(key_event.keycode, ""))
+			if not tool_key.is_empty() and game_hud != null \
+					and game_hud.has_method("select_tool_by_key"):
+				if bool(game_hud.call("select_tool_by_key", tool_key)):
+					return
 	if game_hud == null or not game_hud.has_method("world_action"):
 		return
 	if event is InputEventMouseButton:

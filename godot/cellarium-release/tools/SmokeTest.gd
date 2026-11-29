@@ -350,27 +350,49 @@ func _run_development_replay(genome: RefCounted) -> Dictionary:
 func _check_cell_physics() -> bool:
 	var cell_script: Script = load("res://scripts/core/data/CellArray.gd") as Script
 	var physics_script: Script = load("res://scripts/system/CellPhysics.gd") as Script
+	# v0.58.0：静止中心距不再写死成区间，直接从 CellPhysics 的公式取。
+	# 写死区间的代价是每次改静息距公式都要顺手改这里（v0.55.0 掉到 1.2r 时改成 8–13，
+	# v0.58.0 补上 `2·link_l` 后 1.45r，又被这条断言挡了一次）。
+	var radius: float = 7.0
+	var start_distance: float = 30.0
+	var rest_distance: float = float(physics_script.call("link_rest_base", radius, radius))
 	var first: RefCounted = cell_script.new() as RefCounted
 	var second: RefCounted = cell_script.new() as RefCounted
 	for cells in [first, second]:
 		cells.call("append_cell", 0, Vector2(0, 0), 0.5, 0)
-		cells.call("append_cell", 0, Vector2(30, 0), 0.5, 0)
+		cells.call("append_cell", 0, Vector2(start_distance, 0), 0.5, 0)
 		# v0.55.0：第三参数改成 Cell Lab `AdhesinLink.l` 偏移（0 = 两端点重合）。
-		# 静止中心距由两侧半径派生 = 2*(r - 0.4r) = 1.2r = 8.4（r=7）。
 		cells.call("link_cells", 0, 1, 0.0)
 		cells.get("cell_prev_x")[0] = -1.0
-		cells.get("cell_prev_x")[1] = 31.0
+		cells.get("cell_prev_x")[1] = start_distance + 1.0
 		physics_script.call("step", cells, 1.0 / 60.0)
 	var first_distance: float = first.call("get_position", 0).distance_to(first.call("get_position", 1))
 	var second_distance: float = second.call("get_position", 0).distance_to(second.call("get_position", 1))
+	var first_center: float = (float(first.get("cell_pos_x")[0]) + float(first.get("cell_pos_x")[1])) * 0.5
 	# v0.52.1：连接改成软弹簧，不再像刚性 PBD 那样精确收敛到静止长度。
-	# v0.55.0：静止中心距改成 1.2r（端点重合）。从 30 出发一步能拉到 8–13 区间，
-	# 多步后才逼近 8.4（收敛性由 SplitBandProbe / DivisionKickProbe 覆盖）。
-	if first_distance < 8.0 or first_distance > 13.0 or first.get("cell_pos_x") != second.get("cell_pos_x"):
-		push_error("SmokeTest: soft spring constraints must converge deterministically toward rest length (got %.4f)" % first_distance)
+	# 一步只走完一部分路程：必须至少走完一半，且不得冲过静止距（留 10% 余量）。
+	var travelled: float = start_distance - first_distance
+	var needed: float = start_distance - rest_distance
+	if travelled < needed * 0.5 or first_distance < rest_distance * 0.9 \
+			or first.get("cell_pos_x") != second.get("cell_pos_x"):
+		push_error("SmokeTest: soft spring constraints must converge deterministically toward rest length (rest=%.4f got %.4f)" % [rest_distance, first_distance])
 		return false
-	if not is_equal_approx((float(first.get("cell_pos_x")[0]) + float(first.get("cell_pos_x")[1])) * 0.5, 15.0):
-		push_error("SmokeTest: symmetric spring correction must preserve center of mass")
+	if not is_equal_approx(first_center, 15.0):
+		push_error("SmokeTest: symmetric spring correction must preserve center of mass (got %.6f)" % first_center)
+		return false
+	# 收敛性：继续跑到静止距附近（软弹簧 + 阻尼，允许 5% 残差）。
+	for _i in range(240):
+		physics_script.call("step", first, 1.0 / 60.0)
+		physics_script.call("step", second, 1.0 / 60.0)
+	var settled: float = first.call("get_position", 0).distance_to(first.call("get_position", 1))
+	var settled_center: float = (float(first.get("cell_pos_x")[0]) + float(first.get("cell_pos_x")[1])) * 0.5
+	print("SmokeTest: spring rest=%.4f one_step=%.4f settled=%.4f center=%.6f" % [rest_distance, first_distance, settled, settled_center])
+	if absf(settled - rest_distance) > rest_distance * 0.05 \
+			or first.get("cell_pos_x") != second.get("cell_pos_x"):
+		push_error("SmokeTest: soft spring must settle at rest length (rest=%.4f settled=%.4f)" % [rest_distance, settled])
+		return false
+	if absf(settled_center - 15.0) > 0.05:
+		push_error("SmokeTest: settled pair must stay centered on its initial midpoint (got %.6f)" % settled_center)
 		return false
 	var free_cells: RefCounted = cell_script.new() as RefCounted
 	free_cells.call("append_cell", 0, Vector2.ZERO, 0.1, 0)
@@ -1336,6 +1358,38 @@ func _check_tool_command_loop() -> bool:
 		push_error("SmokeTest: tool catalog != 15")
 		instance.queue_free()
 		return false
+	# v0.58.0：键位一致性。`ToolCatalog.key` 是 HUD 上显示的唯一真源，Main 必须真的接线；
+	# 且不得占用倍速键（§6.5 的 1/2/3/4）。此前面板写着「1 细胞合成器 / 2 移除 / 3 镊子」，
+	# 按下去却是切倍速 —— 显示与行为不符正是「Space 误触灭菌」那类问题的温床。
+	var main_script: Script = load("res://scripts/Main.gd") as Script
+	var hotkey_map: Dictionary = (main_script as Script).get_script_constant_map().get("TOOL_HOTKEYS", {})
+	var reachable: Dictionary = {}
+	for keycode in hotkey_map.keys():
+		reachable[str(hotkey_map[keycode]).to_upper()] = true
+	# 倍速键里只有 1/2/3 是**无修饰**的（§6.5）；4 只在 Shift+4 时是倍速，
+	# 裸 4 仍然归「细胞强化」工具，所以不算冲突。
+	var speed_keys: Dictionary = {"1": true, "2": true, "3": true}
+	for tool_entry in tools:
+		var tool_key: String = str(tool_entry.get("key", "")).to_upper()
+		if tool_key.is_empty():
+			continue
+		if speed_keys.has(tool_key):
+			push_error("SmokeTest: tool %s uses speed hotkey %s" % [str(tool_entry.get("id", "?")), tool_key])
+			instance.queue_free()
+			return false
+		if not reachable.has(tool_key):
+			push_error("SmokeTest: tool %s key %s has no route in Main.TOOL_HOTKEYS" % [str(tool_entry.get("id", "?")), tool_key])
+			instance.queue_free()
+			return false
+	# v0.58.0：按钮不得抢键盘焦点。Godot 的 `ui_accept` 默认绑 Space/Enter，
+	# 按钮一旦拿到焦点（点过一次就会拿到），之后每次按 Space 都会再触发它 ——
+	# 用户点过一次「培养基灭菌」后，按住 Space 想暂停就顺带把皿里细胞全清了。
+	var focusable: Array[Button] = []
+	_collect_focusable_buttons(hud, focusable)
+	if not focusable.is_empty():
+		push_error("SmokeTest: HUD buttons must not take keyboard focus (found %d focusable)" % focusable.size())
+		instance.queue_free()
+		return false
 	var cells: RefCounted = manager.get("cells")
 	var base_count: int = int(cells.call("size"))
 
@@ -1478,7 +1532,7 @@ func _check_tool_command_loop() -> bool:
 		return false
 
 	instance.queue_free()
-	print("SmokeTest: OK tool loop SPAWN/BOOST/INJECT_COLOR/SELECT/STERILIZE + frozen click + HUD 15 tools 5 modes")
+	print("SmokeTest: OK tool loop SPAWN/BOOST/INJECT_COLOR/SELECT/STERILIZE + frozen click + HUD 15 tools 5 modes + hotkey routing + no focus steal")
 	return true
 
 func _check_microscope_layout() -> bool:
@@ -5003,3 +5057,13 @@ func _check_v0220_no_depth_gate() -> bool:
 		return false
 	print("SmokeTest: OK v0.22.0 no depth gate / self-proliferation beyond depth=1")
 	return true
+
+## v0.58.0：递归收集会抢键盘焦点的按钮（`focus_mode != FOCUS_NONE`）。
+## Godot 的 `ui_accept` 默认绑 Space/Enter，可聚焦按钮会把这些按键当「按下我」。
+func _collect_focusable_buttons(node: Node, out: Array[Button]) -> void:
+	if node == null:
+		return
+	if node is Button and (node as Button).focus_mode != Control.FOCUS_NONE:
+		out.append(node as Button)
+	for child in node.get_children():
+		_collect_focusable_buttons(child, out)

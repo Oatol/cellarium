@@ -15,6 +15,13 @@ constexpr int64_t FLAT_KEY_OFFSET = 1000000;
 constexpr int64_t FLAT_KEY_SPAN = 2000001;
 // v0.48.0: 环境场通道数（营养/温度/氧气/光照/信号），与 EnvironmentField.CHANNEL_COUNT 对齐。
 constexpr int CHANNEL_COUNT_FOR_SAMPLING = 5;
+// v0.58.0: Cell Lab 静息距公式 `r_a + r_b - 0.8*min + 2*link_l` 里的 `link_l` 比例。
+// 此前整项被丢掉，静息距只剩 1.2r，两细胞重叠 40%（填充圆糊成一坨）。
+// 取 0.4（不是 `Gene.o` 缺省 0.125）：`-0.8*min + 2*0.4*min` 精确抵消，静息距 = `r_a + r_b`，
+// 即「表面相切」，与接触排斥的 `contact = r_a + r_b` 同值。
+// **必须与 `CellPhysics.LINK_LENGTH_RATIO` 相等** —— 0.4 是二进制精确值，只要两边常量
+// 一致、求和顺序一致，逐位 parity 就成立（`PhysicsStepParityProbe` 守着）。
+constexpr double kLinkLengthRatio = 0.4;
 // Guard against pathologically sparse positions making the flat grid huge.
 constexpr int64_t MAX_FLAT_GRID_CELLS = 4'000'000;
 
@@ -459,7 +466,8 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 		grid.for_each_neighbor(cx, cy, [&](int32_t bv) {
 			const int b = static_cast<int>(bv);
 			if (b <= a) return;
-			// v0.55.0：已连接的细胞对不做接触排斥 —— 它们本来就该嵌在一起。
+			// v0.58.0：连接对的静息距 = `r_a + r_b`，与这里的 `contact = r_a + r_b` 同值，
+			// 跳过只是省一次重复求解，不再改变平衡（v0.55.0 那版静息距 1.2r 与接触 2r 互相打架）。
 			if (linked.has(a, b)) return;
 			const double dx = static_cast<double>(px[b]) - static_cast<double>(px[a]);
 			const double dy = static_cast<double>(py[b]) - static_cast<double>(py[a]);
@@ -555,10 +563,11 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 			const double radius_b = radius_of(b);
 			const double min_radius = radius_a < radius_b ? radius_a : radius_b;
 			const double gap = gap_ratio * min_radius;
+			const double link_length = kLinkLengthRatio * min_radius;
 			const double offset = (link_index < offset_count)
 					? static_cast<double>(link_offsets[link_index]) : 0.0;
-			double arm_a = radius_a - gap + offset;
-			double arm_b = radius_b - gap + offset;
+			double arm_a = radius_a - gap + link_length + offset;
+			double arm_b = radius_b - gap + link_length + offset;
 			if (arm_a < 0.0) arm_a = 0.0;
 			if (arm_b < 0.0) arm_b = 0.0;
 			// 旋转约束（Cell Lab `d41 = cross(arm_a, arm_b)` 的角弹簧）：两臂必须**反平行**，
@@ -632,10 +641,11 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		const double radius_b = radius_of(b);
 		const double min_radius = radius_a < radius_b ? radius_a : radius_b;
 		const double gap = gap_ratio * min_radius;
+		const double link_length = kLinkLengthRatio * min_radius;
 		const double offset = (link_index < offset_count)
 				? static_cast<double>(link_offsets[link_index]) : 0.0;
-		double arm_a = radius_a - gap + offset;
-		double arm_b = radius_b - gap + offset;
+		double arm_a = radius_a - gap + link_length + offset;
+		double arm_b = radius_b - gap + link_length + offset;
 		if (arm_a < 0.0) arm_a = 0.0;
 		if (arm_b < 0.0) arm_b = 0.0;
 		const double dir_a = static_cast<double>(next_orientation[a]) +
@@ -713,7 +723,7 @@ PackedFloat32Array CellSpatial::derive_link_rest_lengths(
 		const double min_radius = radius_a < radius_b ? radius_a : radius_b;
 		const double offset = (i < offset_count) ? static_cast<double>(offsets[i]) : 0.0;
 		out[i] = static_cast<float>(radius_a + radius_b -
-				2.0 * gap_ratio * min_radius + offset);
+				2.0 * gap_ratio * min_radius + 2.0 * kLinkLengthRatio * min_radius + offset);
 	}
 	return rest;
 }

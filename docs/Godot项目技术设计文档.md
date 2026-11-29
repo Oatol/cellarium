@@ -602,7 +602,7 @@ CPU 侧取值策略：**禁止每帧全量 `texture_get_data`**（会同步等�
 | 项 | 方案 |
 | --- | --- |
 | 积分 | Verlet：`p' = 2p − p_prev + a·dt²`，阻尼 0.98；无刚体、无 Godot 物理节点 |
-| 连接 | **v0.52.1 起为 Cell Lab 式软弹簧**（旧为刚性 PBD 投影，每轮消除一半误差，等价不可伸长的杆）：① 静止长度每 tick 由当前半径派生 —— 端点位于 `中心 + (r − 0.4·min(r_a,r_b))` 沿连接方向，两端点重合时中心距 = `r_a + r_b − 0.8·min`（≈1.2r）；持久量只有 `CellArray.link_offset`（建连时「超出该基准的分离量」），`link_rest_length` 是派生缓存。② 每 tick 2 轮软投影，每轮只消除 `LINK_STIFFNESS(0.55) × hard × share` 比例，`hard = 1 + 2Δ²/(2.5·rest)²`（偏离越大越硬，对应 Cell Lab `d35`），`share = 1/max(linkCount)`（连接越多越软，对应 `d32`）；另加端点相对速度阻尼 `LINK_VELOCITY_DAMPING(0.12)`（`pos − prev` 即本 tick 速度，两端等量反向 → 质心不变）。③ 过拉伸撕裂：中心距 > `LINK_TEAR_RATIO(2.4) × rest` 时断连，内核只返回升序索引，调用方倒序 `remove_link`。**阈值必须按正常平衡距离定**：静止长度 1.2r 但接触排斥把平衡顶到 2r = 1.67 倍，取 1.75 会在分裂瞬间误断 |
+| 连接 | **v0.52.1 起为 Cell Lab 式软弹簧**（旧为刚性 PBD 投影，每轮消除一半误差，等价不可伸长的杆）：① 静止长度每 tick 由当前半径派生 —— 端点位于 `中心 + (r − 0.4·min(r_a,r_b) + link_l)` 沿连接方向，`link_l = LINK_LENGTH_RATIO·min(r_a,r_b)`；**v0.58.0 起 `LINK_LENGTH_RATIO = 0.4`，静息中心距 = `r_a + r_b`（表面相切，与接触距同值）**；持久量只有 `CellArray.link_offset`（建连时「超出该基准的分离量」），`link_rest_length` 是派生缓存。② 每 tick 2 轮软投影，每轮只消除 `LINK_STIFFNESS(0.55) × hard × share` 比例，`hard = 1 + 2Δ²/(2.5·rest)²`（偏离越大越硬，对应 Cell Lab `d35`），`share = 1/max(linkCount)`（连接越多越软，对应 `d32`）；另加端点相对速度阻尼 `LINK_VELOCITY_DAMPING(0.12)`（`pos − prev` 即本 tick 速度，两端等量反向 → 质心不变）。③ 过拉伸撕裂：中心距 > `LINK_TEAR_RATIO(2.4) × rest` 时断连，内核只返回升序索引，调用方倒序 `remove_link`。**阈值必须按正常平衡距离定**：v0.55–v0.57 静息长度 1.2r 但接触排斥把平衡顶到 2r = 1.67 倍，取 1.75 会在分裂瞬间误断；v0.58.0 起静息距 = 接触距，2.4 倍余量充足 |
 | 碰撞 | 空间哈希网格边长按 `2 × cell_radius × 存活细胞最大半径倍率` 自动推导（v0.47.0 起，旧为写死 64），仅查 3×3 邻格；所有活细胞（含同生物内部）按同一半径分离。**v0.47.0 起为 Cell Lab 式单轮软弹力**：每对只推开 `穿透 × 0.5 × stiffness × softness`，不迭代、不重建网格、不物化 pair 列表，剩余穿透留给后续 tick 松弛；旧「6 轮位置修正 + 每 3 轮重建 pair」保留为回滚路径 |
 | 边界 | 圆形皿壁与地形 mask：位置投影回合法区域，法向速度衰减 |
 | 复杂度 | 建表 O(n)，邻域查询 O(n·k)，k 为单格平均密度（软上限 16，超出分网格） |
@@ -647,8 +647,12 @@ if (motherGene.makeAdhesin && 20 > cell.linkCount && 20 > cell2.linkCount) { 新
 1. `CellArray` 用 `link_local_a` / `link_local_b` 取代 `link_angle`：`local_a = 建连方向(a→b) − a 的朝向`、
    `local_b = 建连方向(b→a) − b 的朝向`，归一到 `(−π, π]`；`get_link_angle()` 由局部角派生。
 2. `_solve_links` / `step_verlet_and_links` 用**端点弹簧**：端点 =
-   `pos + (r − 0.4·min(r_a,r_b) + offset)·(cos(朝向 + 局部角), sin(...))`；
-   静止点 = 两端点重合，中心距平衡点自然落到 **1.2r**（细胞互相嵌入）。
+   `pos + (r − 0.4·min(r_a,r_b) + link_l + offset)·(cos(朝向 + 局部角), sin(...))`；
+   静止点 = 两端点重合。`link_l = LINK_LENGTH_RATIO · min(r_a,r_b)` 是连接自身长度
+   （Cell Lab `Cell.f(5)`，由 `clamp(Gene.o)` 派生）。
+   **v0.58.0 定案：`LINK_LENGTH_RATIO = 0.4`，`−0.8·min + 2·0.4·min` 精确抵消，
+   静息中心距 = `r_a + r_b`，即「表面相切」**（v0.55–v0.57 漏掉了 `2·link_l` 整项，
+   只剩 1.2r，两枚等半径细胞重叠 40%，圆环交叉成一坨）。
    `link_rest_length` 降级为派生缓存（`derive_link_rest_lengths` 每 tick 重算），持久量只有 `link_offset`。
 3. 原生内核签名 16 → **22 参**（多 `local_a` / `local_b` / `rotation_gain` / `rotation_max_step`，
    回写 `orientation`）；`PhysicsStepParityProbe` 改为直接调用真实 `CellPhysics.step()` 作参考。
@@ -667,9 +671,10 @@ Cell Lab 用真实力矩 `d41 = cross(arm_a, arm_b)`（细胞有转动惯量）�
 （v0.55.0 实测 `chain_nobehavior` span_y 0→3.3、elongation 83→12）。反平行约束与端点
 位置无关，且必须在弹簧之前、不能被 `distance ≈ 0` 的早退跳过。
 
-**接触豁免**：`resolve_collisions_soft` 跳过**已连接**细胞对。静止中心距 1.2r 落在接触距 2r
-之内，不豁免的话弹簧与接触会互相顶。因此「不得重叠」这条断言只能约束**未连接**的细胞对
-（`SmokeTest` 的 `_min_unlinked_alive_distance`）。
+**接触豁免**：`resolve_collisions_soft` 跳过**已连接**细胞对。v0.58.0 起静息中心距 =
+`r_a + r_b`，与接触距同值，跳过只是省一次重复求解，不再改变平衡（v0.55–v0.57 的 1.2r
+落在接触距 2r 之内，那三版里弹簧与接触是真的在互相顶）。「不得重叠」这条断言仍然只能约束
+**未连接**的细胞对（`SmokeTest` 的 `_min_unlinked_alive_distance`）。
 
 **容量不变式（v0.55.0，`tools/CellSlotReuseProbe.gd` 常驻闸门）**：
 
@@ -891,6 +896,26 @@ Cell Lab 用真实力矩 `d41 = cross(arm_a, arm_b)`（细胞有转动惯量）�
 | `滚轮` / 拖拽 | 缩放 / 平移 | 缩放联动 LOD 档位 |
 | `左键` | 应用当前工具 / 选中实体 | 依 `ToolDef.shape` 决定 point/line/brush |
 | `.`（句点） | 单步执行 | 仅暂停态有效 |
+
+**实现现状（v0.58.0，唯一真源 `ToolCatalog.tools()[].key` + `Main.TOOL_HOTKEYS`）**：
+上表 `V/X/C/F/R/Tab/G` 那套是 v1.0 设计稿的观察/视图键，**本工程尚未实现**。实际接线的是：
+
+| 键 | 动作 |
+| --- | --- |
+| `Space` | 暂停 / 继续 |
+| `1` / `2` / `3` | 1× / 3× / 8×；`Shift+3` 16×、`Shift+4` 32× |
+| `Z` / `C` / `V` | 细胞合成器 / 移除细胞 / 光学镊子 |
+| `4` / `5` / `X` | 细胞强化 / 细胞诊断 / 培养基灭菌 |
+| `6` / `7` / `8` / `9` / `0` | 黏附连接 / 基因组注射 / 信号注射 / 物质注射 / 颜色注射 |
+| `Q` / `W` / `E` / `R` | 选择 / 旋转选区 / 地形笔刷 / 地形橡皮 |
+
+前三个工具原先在面板上标 1/2/3，但那三个键是倍速 —— 显示与行为不符，v0.58.0 改成 Z/C/V。
+**面板显示什么键、按下去就必须是什么键**，`SmokeTest` 逐条断言（工具键不得占用裸 1/2/3，
+且每个 `key` 都要在 `TOOL_HOTKEYS` 里有路由）。
+
+**按钮不得抢键盘焦点**：Godot 内置 `ui_accept` 默认绑 Space/Enter，可聚焦按钮一旦拿到焦点
+（点过一次就会拿到），之后每次按 Space 都会连带触发它。`Main` 在 `_ready` 扫一遍场景把
+所有 `BaseButton` 设成 `FOCUS_NONE`，并挂 `node_added` 覆盖之后动态创建的按钮。
 
 `ToolController` 状态机：`IDLE → PREVIEW`（显示作用范围与预估消耗）`→ APPLY`（生成 `SourceOp` 命令）`→ COOLDOWN → IDLE`。所有工具消耗"生物点"（视频中的 15 / 30 / 30 / 35 等数值即此资源），沙盒模式默认免费（与 v1.0 §3.3 一致），预设实验按 `ToolDef.cost_biopoints` 扣减。工具执行全部经 `CommandBus`，因此可撤销、可回放、可被 Agent 调用。
 

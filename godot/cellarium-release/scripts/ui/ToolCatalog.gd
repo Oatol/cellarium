@@ -4,11 +4,14 @@ extends RefCounted
 ## group: celllab=官方5件 / macro=Macro新增5件 / edit=编辑能力4件
 ## kind: world=真实写入模拟 / view=仅视图控制 / stub=已入队但底层待接入
 
+## v0.58.0：`key` 是 HUD 上显示的工具快捷键，**必须是真实可用的键位** ——
+## `Main.TOOL_HOTKEYS` 逐条接线，`SmokeTest` 断言两边一致。
+## 前三个工具原先写 1/2/3，但那三个键是倍速（§6.5），面板显示与行为不符，改成 Z/C/V。
 static func tools() -> Array[Dictionary]:
 	return [
-		{"id":"SPAWN","key":"1","name":"细胞合成器","en":"Cell synthesizer","group":"celllab","kind":"world","mode":"点击型","desc":"在培养皿落点投放一枚细胞；装载编辑草案后使用自定义基因组。"},
-		{"id":"REMOVE","key":"2","name":"移除细胞","en":"Cell removal","group":"celllab","kind":"world","mode":"点击型","desc":"移除落点附近最近的一枚细胞。"},
-		{"id":"DRAG","key":"3","name":"光学镊子","en":"Optical tweezers","group":"celllab","kind":"world","mode":"拖拽型","desc":"拖动落点附近细胞到新位置。"},
+		{"id":"SPAWN","key":"Z","name":"细胞合成器","en":"Cell synthesizer","group":"celllab","kind":"world","mode":"点击型","desc":"在培养皿落点投放一枚细胞；装载编辑草案后使用自定义基因组。"},
+		{"id":"REMOVE","key":"C","name":"移除细胞","en":"Cell removal","group":"celllab","kind":"world","mode":"点击型","desc":"移除落点附近最近的一枚细胞。"},
+		{"id":"DRAG","key":"V","name":"光学镊子","en":"Optical tweezers","group":"celllab","kind":"world","mode":"拖拽型","desc":"拖动落点附近细胞到新位置。"},
 		{"id":"BOOST","key":"4","name":"细胞强化","en":"Cell boost","group":"celllab","kind":"world","mode":"点击型","desc":"为落点附近细胞注入额外能量。"},
 		{"id":"INSPECT","key":"5","name":"细胞诊断","en":"Cell diagnostics","group":"celllab","kind":"world","mode":"点击型","desc":"读取落点细胞状态并显示在状态栏。"},
 		{"id":"STERILIZE","key":"X","name":"培养基灭菌","en":"Sterilize","group":"celllab","kind":"world","mode":"立即型","desc":"一次清除培养皿内全部细胞，不用「移除细胞」逐枚点。"},

@@ -1,13 +1,13 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-11-29，最新版本标签 `v0.57.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-11-29，最新版本标签 `v0.58.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
 ## 0. 一句话现状
 
-我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。**v0.55.0 修掉「细胞累计到 8000 左右再也不分裂」的容量缺陷，并把连接改存两侧局部角（Cell Lab 端点弹簧，静止中心距 2r→1.2r，细胞互相嵌入）**，`SCHEMA_VERSION` 9→10。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，v0.53.0 重建为 `3092226584`（v0.54.0 全是只读渲染/UI 改动、v0.55.0 只改连接与容量，`WorkerEngineProbe` 场景无连接，所以基线**仍是 `3092226584`**；带连接场景的哈希已随局部角改变）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
+我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。**v0.55.0 修掉「细胞累计到 8000 左右再也不分裂」的容量缺陷，并把连接改存两侧局部角（Cell Lab 端点弹簧）**，`SCHEMA_VERSION` 9→10；**v0.57.0 取消共弦裁剪（细胞改回完整圆 + 0.18r 内衬膜带）**；**v0.58.0 把静息中心距从 1.2r 改回 `r_a + r_b`（表面相切），并修掉「按住 Space 会连带杀菌」——根因是按钮抢键盘焦点吃掉了 `ui_accept`，不是键位绑错**。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，v0.53.0 重建为 `3092226584`（v0.54.0 全是只读渲染/UI 改动、v0.55.0 只改连接与容量，`WorkerEngineProbe` 场景无连接，所以基线**仍是 `3092226584`**；带连接场景的哈希已随局部角改变）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
 
 ---
 
@@ -54,7 +54,16 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
-**v0.57.0 — 取消共弦裁剪：细胞改回完整圆 + 粗膜带（当前版本）**
+**v0.58.0 — 静息距改回「表面相切」（2r）+ Space 不再杀菌（当前版本）**
+- **用户猜对了**：v0.57.0 之后连接的细胞还是挤成一坨（`BUG00004.png` 实测 1.21r）。真因是 Cell Lab 静息距公式 `r_a + r_b − 0.8·min + 2·link_l` 里 **`2·link_l` 整项被丢掉**——我们所有 `link_cells(...)` 都传 `offset = 0.0`，静息距只剩 `1.2r`（等半径两圆重叠 40%）。
+- **比例取 0.4 而不是 `Gene.o` 缺省 0.125**：0.125 只到 1.45r（仍重叠 27%）；官方截图 `celllabshot/ref_cells.png` 里相邻细胞的**填充圆是分离的，只有膜环相切**。取 0.4 时 `−0.8·min + 2·0.4·min` 精确抵消（同一双精度常量，浮点上严格为 0）→ 静息距 = `r_a + r_b` = 接触距，**两套约束从打架变成同值**（v0.55.0 加的「连接对跳过接触」从此只是省一次重复求解）。
+- 改动：`CellPhysics.LINK_LENGTH_RATIO` + `native/src/cell_spatial.cpp` 的 `kLinkLengthRatio`（三处 arm + `derive_link_rest_lengths`），`PhysicsStepParityProbe 2501/0` 守着。
+- **Space 会暂停顺带杀菌 —— 不是键位绑错**：Godot 内置 `ui_accept` 默认绑 Space/Enter，`GameHUD._make_button` 的按钮是默认 `FOCUS_ALL`，点过一次就长期持有焦点，之后 Space 被焦点按钮吃掉、**根本到不了 `_unhandled_input`**。修法三层：`_make_button` 显式 `FOCUS_NONE` + `Main._ready` 全树扫一遍并挂 `node_added` 兜住动态创建的按钮 + 工具终于有真键盘入口（`TOOL_HOTKEYS` + `select_tool_by_key`）。
+- **顺带修显示与行为不符**：`ToolCatalog` 前三个工具的 `key` 写着 1/2/3，但那三个键是倍速。改成 **Z/C/V**；「培养基灭菌」确认是 **X**。`SmokeTest` 新增两条闸门（每个 `key` 必须在 `TOOL_HOTKEYS` 有路由且不占裸 1/2/3；HUD 子树不得有可聚焦按钮）。
+- 闸门：`SmokeTest SCRIPTS=106 FAILURES=0`（`spring rest=14.0000 one_step=17.3933 settled=14.0000 center=15.000442`）、`PhysicsStepParityProbe 2501/0`、`LinkDeriveProbe 0`、`CellSlotReuseProbe 32/0`、`SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、`SplitBandProbe 4/0`、`DivisionKickProbe 0`、`PreviewExtentProbe 20/0`、`CellParamsTextureProbe 9/0`、`ContactChordProbe 25/0`、`NativeParityProbe OK (failures=0)`、`WorkerEngineProbe hash=3092226584 match=true`（该场景无连接，基线不变）、`ShaderMembraneProbe 8/0`、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`。
+- 实测：两枚连接细胞 `distance=14.0000 rest=14.0000 ratio=2.0000`；117 细胞菌落 `links=104`，每枚细胞独立可辨。
+
+**v0.57.0 — 取消共弦裁剪：细胞改回完整圆 + 粗膜带**
 - **先排除 quad 归一化**：`_Diag.gd` 真实主场景 + 217 细胞实测 `quad half = 9.1000 = 7×1.30`、`implied_radius = 7.0000`（每细胞一致），尺寸链路是好的。
 - **真因**：v0.55.0 把平衡中心距 2r→1.2r，相交弦位置从 `1.0r`（正好切线、裁了等于没裁）变成 `0.6r`（深切进细胞内部），「按弦裁剪」必然把每个细胞切成**内切多边形** → 蜂窝/碎玻璃。弦数据本身正确（`|弦中点|` 与中心距严格吻合）。**「共弦」在 `docs/` 里一次都没出现**，是早期自加的实现，不是玩法要求。
 - **参考基准**：Cell Lab 官方版视频抽帧（`celllabshot/ref_40.png`）—— 细胞是完整圆，膜是向内 ~0.15r 的实心带，重叠处两条膜弧自然交叉，无平切壁。
@@ -322,6 +331,17 @@ eager 模式下 1025 细胞的分段：
   重叠处两段膜弧交叉。**别再把它加回来**，弦数据只留给 `CellPolygonBatchRenderer` 兜底与 `PreviewWorld`。
 - **怀疑 quad 尺寸 / shader 归一化**：先跑 `_Diag.gd` 量 `quad half / CELL_PAD`，正常应精确等于
   细胞半径（v0.57.0 实测 9.1/1.30 = 7.000）。这个链路从 v0.54.0 起就是对的，别再从这儿找原因。
+- **把静息距压回 1.2r（或更小）**（v0.58.0）：Cell Lab 公式是 `r_a + r_b − 0.8·min + 2·link_l`，
+  漏掉 `2·link_l` 就只剩 1.2r，等半径两圆重叠 40%，三细胞就糊成一坨。取 `LINK_LENGTH_RATIO = 0.4`
+  时两项精确抵消 → 静息距 = `r_a + r_b`，与接触距同值，弹簧和碰撞不再互相顶。**改这个常量必须
+  同时改 `native/src/cell_spatial.cpp` 的 `kLinkLengthRatio`**（逐位 parity 靠它）。
+- **按「键位绑错」去查 Space 误触**（v0.58.0）：Space 的绑定一直是对的。真因是按钮抢键盘焦点 ——
+  Godot `ui_accept` 默认绑 Space/Enter，按钮拿到焦点后会把 Space 吃掉，事件根本到不了
+  `Main._unhandled_input`。所有 `BaseButton` 必须 `FOCUS_NONE`（`Main` 在 `_ready` 全树扫一遍 +
+  挂 `node_added` 兜住动态创建的按钮）。
+- **在 `ToolCatalog.key` 里写一个 `Main.TOOL_HOTKEYS` 没接线的键**：面板显示什么键、按下去就必须是
+  什么键。前三个工具曾标 1/2/3，而那三个键是倍速。`SmokeTest` 现在逐条断言（不得占裸 1/2/3 +
+  必须有路由 + HUD 子树无聚焦按钮）。
 
 **测量纪律（本轮新增，务必遵守）**：
 - 跑真实窗口基准前先确认没有残留 Godot 进程（`Get-Process | Where ProcessName -like "Godot*"`）。一个残留进程就能让 `dispatch+sync` 从 567 µs 涨到 4787 µs。

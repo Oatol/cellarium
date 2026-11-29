@@ -427,6 +427,11 @@ func _make_button(text_value: String, tooltip_value: String) -> Button:
 	button.tooltip_text = tooltip_value
 	button.custom_minimum_size = Vector2(96, 30)
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	# v0.58.0：**按钮不得抢键盘焦点**。Godot 的 `ui_accept` 默认绑 Space/Enter，
+	# 一旦某个按钮拿到焦点（点过一次就会拿到），之后每次按 Space 都会再触发它 ——
+	# 用户点过一次「培养基灭菌」后，按住 Space 想暂停就会连带把皿里细胞全清了。
+	# 工具/档位按钮的键盘入口统一走 ToolCatalog 的 `key` 字段（Main 分发）。
+	button.focus_mode = Control.FOCUS_NONE
 	return button
 
 func _build_modes() -> void:
@@ -770,6 +775,17 @@ func selected_tool() -> Dictionary:
 
 func selected_tool_id() -> String:
 	return str(selected_tool().get("id", ""))
+
+## 按 ToolCatalog 的 `key` 字段选中工具（Main 的键盘分发入口）。
+## 立即型工具（培养基灭菌）与点按钮同一条路径 —— 都进 `_on_tool_pressed`。
+func select_tool_by_key(key_value: String) -> bool:
+	if key_value.is_empty():
+		return false
+	for index in range(_tools.size()):
+		if str(_tools[index].get("key", "")).to_upper() == key_value.to_upper():
+			_on_tool_pressed(index)
+			return true
+	return false
 
 ## 拖拽型工具（光学镊子/旋转选区/地形笔刷/地形橡皮）由 Main 在按住左键时连续入队。
 func is_drag_tool() -> bool:

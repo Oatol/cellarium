@@ -9,9 +9,22 @@ const COLLISION_ITERATIONS: int = 6
 const COLLISION_SOFTNESS: float = 1.0
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
-## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b)。这是**静止目标**，
-## 不是硬约束 —— 实际平衡距离由接触排斥决定（v0.55.0 起连接对之间跳过接触）。
+## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b)。
+## v0.58.0 起 `LINK_LENGTH_RATIO = 0.4` 让这一项被 `2·link_l` 精确抵消，
+## 静息距 = `r_a + r_b`，与接触排斥的 `contact = r_a + r_b` 同值。
 const LINK_GAP_RATIO: float = 0.4
+## v0.58.0：**此前把 Cell Lab 静息距公式里的 `2·link_l` 整项丢掉了**。
+## 源码静息距 = `r_a + r_b − 0.8·min + 2·link_l`，其中 `link_l` 是连接自身长度
+## （Macro 版 `Cell.f(5)`，由 `clamp(Gene.o)` 派生，`Gene.o` 缺省 0.125）。
+## 我们所有 `link_cells` 调用都传 `offset = 0.0`，于是静息距只剩 `1.2r` ——
+## 两个等半径细胞重叠 40%，视觉上挤成一坨（`celllabshot/BUG00004.png` 实测 1.21r）。
+##
+## 比例取 0.4 而不是 `Gene.o` 的 0.125：0.125 只把静息距抬到 1.45r（仍重叠 27%，
+## 见 `celllabshot/pair_1p45r.png` 中间那道透镜状交叠），与官方观感不符 ——
+## `celllabshot/ref_cells.png` 里相邻细胞的**填充圆是分离的**，只有膜环相切。
+## 取 0.4 时 `−0.8·min + 2·0.4·min` 精确抵消（同一双精度常量，浮点上严格为 0），
+## 静息距 = `r_a + r_b`，即「表面相切」，与接触排斥完全一致，两套约束不再打架。
+const LINK_LENGTH_RATIO: float = 0.4
 ## v0.52.1：连接从「刚性 PBD 投影」换成软弹簧。Cell Lab 的连接力是
 ## `f = Δ·d35·d36·d32 + 端点相对速度·d32`，其中 d35 让偏离越大越硬、d32 除以
 ## max(linkCount) 让连接多的细胞更软。这里用位置空间的等价形式表达同一组性质：
@@ -159,9 +172,9 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 		if effective_cell_size < 1.0:
 			effective_cell_size = 1.0
 	var soft: float = clampf(softness, 0.0, 1.0)
-	# v0.55.0：已连接的细胞对跳过接触排斥 —— 连接把静止中心距压到 1.2r，细胞本就该
-	# 互相嵌入（Cell Lab 用共享弦把重叠部分切出直边）。接触若继续把它们推到相切 2r，
-	# 连接会被永久拉长，两种约束互相打架。
+	# v0.58.0：连接对的静息距 = `r_a + r_b`，与这里的 `contact = r_a + r_b` 同值，
+	# 因此跳过接触只是省一次重复求解，不再改变平衡（v0.55.0 那版静息距 1.2r 与接触 2r
+	# 是互相打架的，跳过才勉强压住）。
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
 	var linked: Dictionary = {}
@@ -452,7 +465,8 @@ static func build_collision_pairs_flat(cells: RefCounted, cell_radius: float = 0
 ## `CellWorld` 用 `d16 = min(r_a,r_b)*0.4` 作端点内缩量，端点位于
 ## 「中心 + (r − d16) 沿连接局部角方向」，故静止中心距 = r_a + r_b − 2·0.4·min。
 static func link_rest_base(radius_a: float, radius_b: float) -> float:
-	return radius_a + radius_b - 2.0 * LINK_GAP_RATIO * minf(radius_a, radius_b)
+	var min_radius: float = minf(radius_a, radius_b)
+	return radius_a + radius_b - 2.0 * LINK_GAP_RATIO * min_radius + 2.0 * LINK_LENGTH_RATIO * min_radius
 
 ## v0.52.1：每 tick 由当前半径重新派生全部连接的静止长度（原生 `derive_link_rest_lengths` 的回退）。
 ## 半径随能量低通变化，而旧实现把 `link_rest_length` 在创建时写死 —— 细胞长大/缩小时连接长度不跟随，
@@ -515,9 +529,10 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 			var radius_a: float = base_radius * (float(scales[a]) if a < scale_count else 1.0)
 			var radius_b: float = base_radius * (float(scales[b]) if b < scale_count else 1.0)
 			var gap: float = LINK_GAP_RATIO * minf(radius_a, radius_b)
+			var link_length: float = LINK_LENGTH_RATIO * minf(radius_a, radius_b)
 			var offset: float = float(offsets[link_index]) if link_index < offsets.size() else 0.0
-			var arm_a: float = maxf(0.0, radius_a - gap + offset)
-			var arm_b: float = maxf(0.0, radius_b - gap + offset)
+			var arm_a: float = maxf(0.0, radius_a - gap + link_length + offset)
+			var arm_b: float = maxf(0.0, radius_b - gap + link_length + offset)
 			var count_a: int = int(link_counts[a]) if a < link_counts.size() else 1
 			var count_b: int = int(link_counts[b]) if b < link_counts.size() else 1
 			var max_count: int = maxi(1, maxi(count_a, count_b))
@@ -568,9 +583,10 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 		var radius_a: float = base_radius * (float(scales[a]) if a < scale_count else 1.0)
 		var radius_b: float = base_radius * (float(scales[b]) if b < scale_count else 1.0)
 		var gap: float = LINK_GAP_RATIO * minf(radius_a, radius_b)
+		var link_length: float = LINK_LENGTH_RATIO * minf(radius_a, radius_b)
 		var offset: float = float(offsets[link_index]) if link_index < offsets.size() else 0.0
-		var arm_a: float = maxf(0.0, radius_a - gap + offset)
-		var arm_b: float = maxf(0.0, radius_b - gap + offset)
+		var arm_a: float = maxf(0.0, radius_a - gap + link_length + offset)
+		var arm_b: float = maxf(0.0, radius_b - gap + link_length + offset)
 		var dir_a: float = float(orientations[a]) + float(local_a[link_index])
 		var dir_b: float = float(orientations[b]) + float(local_b[link_index])
 		var dx: float = (pos_x[b] + cos(dir_b) * arm_b) - (pos_x[a] + cos(dir_a) * arm_a)

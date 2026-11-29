@@ -4,9 +4,83 @@
 
 ---
 
+## v0.58.0 — 静息距改回「表面相切」（2r）+ 键位纠错：Space 不再杀菌（2026-11-29）
+
+**类型**：物理常量 + 输入路由。`WorkerEngineProbe` state hash 基线 `3092226584` **不变**
+（该场景无黏附连接），`SCHEMA_VERSION` 保持 10。
+
+### 1. 连接的细胞还是挤成一坨 —— 用户猜对了，是静息距/连接长度
+
+v0.57.0 去掉共弦裁剪后，细胞变回完整圆，但**两个圆仍然重叠 40%**（`celllabshot/BUG00004.png`
+实测 1.21r），三细胞就糊成一团（`BUG00005.png`）。
+
+复核 Cell Lab 源码的静息距公式：
+
+```
+rest = r_a + r_b − 0.8·min(r_a,r_b) + 2·link_l
+```
+
+`link_l` 是连接自身长度（Macro `Cell.f(5)`，由 `clamp(Gene.o)` 派生）。**我们所有
+`link_cells(...)` 调用都传 `offset = 0.0`，这一整项被丢掉了**，静息距只剩 `1.2r`。
+
+比例取多少？先按 `Gene.o` 缺省 0.125 试出 1.45r —— 仍重叠 27%（`celllabshot/pair_1p45r.png`
+中间那道透镜状交叠）。再看官方截图 `celllabshot/ref_cells.png`：**相邻细胞的填充圆是分离的，
+只有膜环相切**。取 `0.4` 时 `−0.8·min + 2·0.4·min` 精确抵消（同一个双精度常量，浮点上严格为 0），
+
+```
+rest = r_a + r_b          ← 即「表面相切」
+```
+
+这与接触排斥的 `contact = r_a + r_b` **同值**，两套约束从「互相打架」变成「完全一致」——
+v0.55.0 为了压住这个冲突加的「连接对跳过接触」从此只是省一次重复求解，不再改变平衡。
+
+| | v0.55–v0.57 | v0.58.0 |
+| --- | --- | --- |
+| 等半径静息距 | 1.2r（重叠 40%） | **2.0r（相切）** |
+| 与接触约束 | 冲突（1.2r vs 2r） | 同值（都是 r_a + r_b） |
+| 观感 | 圆环交叉成一坨 | 各自独立、膜环相切 |
+
+改动点：`CellPhysics.LINK_LENGTH_RATIO`、`native/src/cell_spatial.cpp` 的 `kLinkLengthRatio`
+（两处三处 arm 计算 + `derive_link_rest_lengths` 全部跟随），GDScript 与 C++ 常量必须相等、
+求和顺序一致，`PhysicsStepParityProbe 2501/0` 守着。
+
+### 2. Space 会暂停顺带杀菌 —— 是按钮抢焦点，键位本身没绑错
+
+用户观察：按住 Space 会暂停，然后培养基被灭菌。**根因不是键位绑错，是按钮抢了键盘焦点**：
+
+- Godot 内置 `ui_accept` 默认绑 **Space/Enter**；
+- `GameHUD._make_button()` 创建的按钮是默认 `focus_mode = FOCUS_ALL`，点过一次就长期持有焦点；
+- 之后每次按 Space，`ui_accept` 先被焦点按钮吃掉，**根本到不了 `Main._unhandled_input`**，
+  于是「暂停」和「再按一次培养基灭菌」同时发生。
+
+修法（三层）：
+
+1. `GameHUD._make_button` 显式 `focus_mode = FOCUS_NONE`；
+2. `Main._ready` 扫一遍场景把**所有** `BaseButton` 设成 `FOCUS_NONE`，并挂 `node_added`
+   覆盖之后动态创建的按钮（DevEditorPanel 等）—— 全局一处兜住，不靠每个创建点自觉；
+3. 工具终于有了真正的键盘入口：`Main.TOOL_HOTKEYS` + `GameHUD.select_tool_by_key()`。
+
+顺带发现面板**显示与行为不符**：`ToolCatalog` 里前三个工具的 `key` 写着 1/2/3，但那三个键
+是倍速（§6.5），按下去是切倍速而不是选工具。改成 **Z / C / V**（面板显示什么键、按下去就是什么键）。
+「培养基灭菌」按用户要求确认是 **X**。
+
+`SmokeTest` 新增两条闸门：每个工具的 `key` 必须在 `TOOL_HOTKEYS` 里有真实路由、且不得占用
+裸 1/2/3；HUD 子树里不得存在可聚焦按钮。
+
+### 3. 闸门
+
+- `SmokeTest SCRIPTS=106 FAILURES=0`，含 `spring rest=14.0000 one_step=17.3933 settled=14.0000 center=15.000442`
+- `PhysicsStepParityProbe 2501/0`、`LinkDeriveProbe 0`、`CellSlotReuseProbe 32/0`、`SplitAxisProbe 0`、
+  `DivisionAlignmentProbe 0`、`SplitBandProbe 4/0`、`DivisionKickProbe 0`（`glue_on peak=2.142 settle=1.811`）、
+  `PreviewExtentProbe 20/0`、`CellParamsTextureProbe 9/0`、`ContactChordProbe 25/0`
+- `NativeParityProbe NATIVE_E2E: OK (failures=0)`、`WorkerEngineProbe PROBE_VERDICT OK match=true hash=3092226584`
+- 渲染（真实 Vulkan 窗口）：`ShaderMembraneProbe 8/0`、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`
+- 实测：两枚连接细胞 `distance=14.0000 rest=14.0000 ratio=2.0000`；117 细胞菌落 `links=104`
+  每枚细胞独立可辨（截图核对后删除）
+
 ---
 
-## v0.57.0 — 取消共弦裁剪：细胞改回完整圆 + 粗膜带（对齐 Cell Lab 官方版）（2026-11-29）
+
 
 **类型**：渲染契约变更（纯只读路径）。`WorkerEngineProbe` state hash 基线 `3092226584` **不变**，`SCHEMA_VERSION` 保持 10。
 
