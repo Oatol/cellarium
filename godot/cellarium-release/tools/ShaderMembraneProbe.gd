@@ -25,6 +25,7 @@ var _checks: int = 0
 
 const BG: Color = Color(0.05, 0.05, 0.08, 1.0)
 const BODY: Color = Color(1.0, 0.2, 0.2, 0.6)
+const BLUE: Color = Color(0.15, 0.35, 1.0, 0.6)
 const OUTLINE: Color = Color(0.1, 0.05, 0.05, 1.0)
 
 func _initialize() -> void:
@@ -47,27 +48,42 @@ func _run() -> void:
 	# 背景板：给像素断言一个确定底色。
 	var bg: ColorRect = ColorRect.new()
 	bg.color = BG
-	bg.size = Vector2(400, 300)
+	bg.size = Vector2(640, 420)
 	root.add_child(bg)
 
-	# 五个细胞：
+	# 九个细胞（**必须包含斜向与竖直布置**，见 v0.59.2 的教训）：
 	#   A/B  重叠 1.6r 但**不写弦** → 验证「无弦 = 完整圆」
-	#   C    一条弦（弦心距 0.8r）→ 验证「有弦 = 切平 + 切边有膜」
-	#   G/H  0.60r 的深度重叠，各自写**自己的那条真实弦**（弦心距 0.30r）
+	#   C    一条竖弦（弦心距 0.8r）→ 验证「有弦 = 切平 + 切边有膜」
+	#   G/H  水平布置（弦是竖直线）0.60r 深度重叠，各写**自己的那条真实弦**
 	#        → 验证「共享弦不变式」：两侧切面必须落在同一条直线上
-	# v0.57.0：B 原来放在 1.0r 处，B 的膜带正好压在 A 的圆心上，中心像素断言失效。
+	#   I/J  30° 斜向布置（弦是斜线）→ 验证 y 轴方向正确
+	#   K/L  竖直布置（弦是水平线）→ 验证「彻底反过来」那一类
+	# v0.59.2 之前这里只有水平排列：弦是竖直线，y 轴镜像后**看起来完全正常**，
+	# 于是 shader 里 `p.y` 与世界 y 反向的缺陷躲过了所有闸门（用户实测才发现）。
 	var centers: Array[Vector2] = [
 		Vector2(100, 100), Vector2(164, 100), Vector2(300, 200),
-		Vector2(150, 250), Vector2(174, 250)
+		Vector2(150, 250), Vector2(174, 250),
+		Vector2(0, 0), Vector2(0, 0), Vector2(0, 0), Vector2(0, 0)
 	]
+	# 斜向/竖直两对的位置按真实几何算，避免手算出错。
+	var diag_mid: Vector2 = Vector2(470, 110)
+	var diag_axis: Vector2 = Vector2(cos(deg_to_rad(30.0)), sin(deg_to_rad(30.0)))
+	var vert_mid: Vector2 = Vector2(470, 300)
+	var vert_axis: Vector2 = Vector2(0.0, 1.0)
+	centers[5] = diag_mid - diag_axis * 24.0
+	centers[6] = diag_mid + diag_axis * 24.0
+	centers[7] = vert_mid - vert_axis * 24.0
+	centers[8] = vert_mid + vert_axis * 24.0
 	var params: PackedFloat32Array = PackedFloat32Array()
 	params.resize(centers.size() * PARAM_TEXELS * 4)
 	for i in range(centers.size()):
 		var base: int = i * PARAM_TEXELS * 4
-		params[base + 0] = BODY.r
-		params[base + 1] = BODY.g
-		params[base + 2] = BODY.b
-		params[base + 3] = BODY.a
+		# 每对里后一个细胞染成蓝色，这样「哪一侧显示谁的颜色」就能直接判读。
+		var body: Color = BLUE if (i == 6 or i == 8) else BODY
+		params[base + 0] = body.r
+		params[base + 1] = body.g
+		params[base + 2] = body.b
+		params[base + 3] = body.a
 		params[base + 4] = OUTLINE.r
 		params[base + 5] = OUTLINE.g
 		params[base + 6] = OUTLINE.b
@@ -105,6 +121,33 @@ func _run() -> void:
 	params[chord_h + 1] = half_chord
 	params[chord_h + 2] = -0.30
 	params[chord_h + 3] = -half_chord
+
+	# I/J 与 K/L：两对 1.20r 的重叠，各写**自己那条真实弦**。
+	# 弦心距 = s/2 = 0.60r，半弦长 = sqrt(r² − (s/2)²) = 0.80r —— 与原生
+	# `circle_chord_local()` 对等半径的解析解一致。端点先按世界坐标算再换算到
+	# 各细胞局部（减圆心、除半径），这样斜向/竖直两组的「共享弦」由构造保证。
+	for pair in [[5, 6, diag_mid, diag_axis], [7, 8, vert_mid, vert_axis]]:
+		var ia: int = int(pair[0])
+		var ib: int = int(pair[1])
+		var mid: Vector2 = pair[2]
+		var axis: Vector2 = pair[3]
+		var perp: Vector2 = Vector2(-axis.y, axis.x)
+		var pa: Vector2 = mid + perp * 32.0
+		var pb: Vector2 = mid - perp * 32.0
+		var off_a: int = ia * PARAM_TEXELS * 4 + 4 * 4
+		var la: Vector2 = (pa - centers[ia]) / CELL_RADIUS
+		var lb2: Vector2 = (pb - centers[ia]) / CELL_RADIUS
+		params[off_a + 0] = la.x
+		params[off_a + 1] = la.y
+		params[off_a + 2] = lb2.x
+		params[off_a + 3] = lb2.y
+		var off_b: int = ib * PARAM_TEXELS * 4 + 4 * 4
+		var lb3: Vector2 = (pa - centers[ib]) / CELL_RADIUS
+		var lb4: Vector2 = (pb - centers[ib]) / CELL_RADIUS
+		params[off_b + 0] = lb3.x
+		params[off_b + 1] = lb3.y
+		params[off_b + 2] = lb4.x
+		params[off_b + 3] = lb4.y
 
 	var image: Image = Image.create(centers.size() * PARAM_TEXELS, 1, false, Image.FORMAT_RGBAF)
 	for texel in range(centers.size() * PARAM_TEXELS):
@@ -157,7 +200,7 @@ func _run() -> void:
 	var height: int = captured.get_height()
 	print("ShaderMembraneProbe: viewport=%dx%d" % [width, height])
 
-	_check(width >= 400 and height >= 300, "viewport smaller than expected")
+	_check(width >= 640 and height >= 420, "viewport smaller than expected")
 
 	# 1) 细胞 A 体内：应读到 body 色叠在背景上（r 高、g 低）。
 	var body_pixel: Color = captured.get_pixel(100, 100)
@@ -234,6 +277,27 @@ func _run() -> void:
 	_check(body_g.r > 0.5, "G body must survive behind the shared chord (r=%.3f)" % body_g.r)
 	var body_h: Color = captured.get_pixel(184, 250)
 	_check(body_h.r > 0.5, "H body must survive behind the shared chord (r=%.3f)" % body_h.r)
+
+	# 10) v0.59.2 契约：**斜向与竖直布置也必须切在自己的弦上**。
+	#     判据：在共享弦两侧各 0.30r 处取样（0.18r 的膜带之外、0.60r 的弦之内），
+	#     靠中点那一侧必须显示「本侧细胞」的颜色。
+	#     若 shader 的局部 y 轴与世界 y 反向（v0.59.2 修掉的缺陷），弦被镜像成另一条线，
+	#     30° 时两侧颜色错位，90° 时近侧细胞直接盖住远侧 —— 这四条都会失败。
+	for pair in [[diag_mid, diag_axis, 5, 6, "30deg"], [vert_mid, vert_axis, 7, 8, "90deg"]]:
+		var mid: Vector2 = pair[0]
+		var axis: Vector2 = pair[1]
+		var probe_a: Color = captured.get_pixel(
+			int(round(mid.x - axis.x * 12.0)), int(round(mid.y - axis.y * 12.0)))
+		var probe_b: Color = captured.get_pixel(
+			int(round(mid.x + axis.x * 12.0)), int(round(mid.y + axis.y * 12.0)))
+		print("ShaderMembraneProbe: %s sideA=(%.3f,%.3f,%.3f) sideB=(%.3f,%.3f,%.3f)" % [
+			String(pair[4]), probe_a.r, probe_a.g, probe_a.b, probe_b.r, probe_b.g, probe_b.b])
+		_check(probe_a.r > 0.35 and probe_a.b < 0.30,
+			"%s: near side of cell %d must show its own body (r=%.3f b=%.3f)" % [
+				String(pair[4]), int(pair[2]), probe_a.r, probe_a.b])
+		_check(probe_b.b > 0.35 and probe_b.r < 0.30,
+			"%s: far side of cell %d must show its own body (r=%.3f b=%.3f)" % [
+				String(pair[4]), int(pair[3]), probe_b.r, probe_b.b])
 
 	print("ShaderMembraneProbe: checks=%d failures=%d" % [_checks, _failures])
 	quit(0 if _failures == 0 else 1)
