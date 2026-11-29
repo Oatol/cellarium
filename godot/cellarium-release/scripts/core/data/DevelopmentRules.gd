@@ -77,7 +77,8 @@ static func execute_instruction(genome: RefCounted, cells: RefCounted, organisms
 			return -1
 		if cells.get("cell_org_id")[a] != org_id or cells.get("cell_org_id")[b] != org_id:
 			return -1
-		if not bool(cells.call("link_cells", a, b, float(c))):
+		# v0.55.0：第三参数从「静止长度」改成 Cell Lab `AdhesinLink.l` 偏移（0 = 端点重合）。
+		if not bool(cells.call("link_cells", a, b, 0.0)):
 			return -1
 	else:
 		return -1
@@ -129,10 +130,14 @@ static func execute_divide(genome: RefCounted, cells: RefCounted, organisms: Ref
 	# 用户不必再写 LINK 指令。静息长度沿用亲子间距，至少为静息直径。
 	# link_cells 自身幂等：若模板同时写了 LINK，不会重复建边；连接上限导致的失败不回滚分裂。
 	if bool(GENOME_SCRIPT.call("has_glue_links", genome)):
-		var rest_radius: float = float(CELL_SHAPE_SCRIPT.get_script_constant_map().get("REST_RADIUS", 7.0))
-		var rest_length: float = maxf(float(command.get("separation", 1.0)), rest_radius * 2.0)
-		# v0.52.1：静止长度之后每 tick 由当前半径派生，建连只记录超出基准的偏移。
-		var rest_base: float = float(CELL_PHYSICS_SCRIPT.call("link_rest_base", rest_radius, rest_radius))
-		cells.call("link_cells", source_index, child_index, rest_length, NAN, rest_base)
+		# v0.55.0：连接改成 Cell Lab 端点模型，偏移（`AdhesinLink.l`）取 0 = 两端点重合，
+		# 静止中心距由两侧半径派生（约 1.2r）。建连方向取亲子连线方向。
+		var direction: float = 0.0
+		var parent_position: Vector2 = cells.call("get_position", source_index)
+		var child_position: Vector2 = cells.call("get_position", child_index)
+		var delta: Vector2 = child_position - parent_position
+		if delta.length_squared() > 0.0:
+			direction = atan2(delta.y, delta.x)
+		cells.call("link_cells", source_index, child_index, 0.0, direction)
 	organisms.get("org_instruction_mask")[org_id] = int(organisms.get("org_instruction_mask")[org_id]) | instruction_bit
 	return child_index

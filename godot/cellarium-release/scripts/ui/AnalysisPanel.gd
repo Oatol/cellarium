@@ -143,6 +143,11 @@ func _refresh_ecology() -> void:
 	lines.append("采样点: %d" % int(report.get("sample_count", 0)))
 	lines.append("物种数: %d" % series.size())
 	lines.append("累计出生: %d | 死亡: %d" % [int(panel.get("births", 0)), int(panel.get("deaths", 0))])
+	# v0.55.0：容量必须可见。到顶时分裂全部被拒绝，不写出来就永远像「莫名不分裂」。
+	if organism_manager.has_method("get_capacity_diagnostics"):
+		var cap: Dictionary = organism_manager.call("get_capacity_diagnostics") as Dictionary
+		var pause_text: String = " · 已满，分裂暂停" if bool(cap.get("paused", false)) else ""
+		lines.append("细胞 %d / 容量 %d%s" % [int(cap.get("alive", 0)), int(cap.get("capacity", 0)), pause_text])
 	var causes: Dictionary = panel.get("death_causes", {}) as Dictionary
 	for cause_key in causes:
 		lines.append("  死因 %s: %d" % [str(cause_key), int(causes[cause_key])])

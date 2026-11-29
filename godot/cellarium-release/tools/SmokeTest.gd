@@ -78,6 +78,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/CellParamsTextureProbe.gd",
 	# v0.54.0：分裂「弹开」动态闸门（出生距 0.2r，之后必须真的分开）。
 	"res://tools/DivisionKickProbe.gd",
+	# v0.55.0：细胞槽位复用闸门（容量满后释放槽位必须能继续分裂，且新细胞状态干净）。
+	"res://tools/CellSlotReuseProbe.gd",
 	"res://tools/BehaviorSignalParityProbe.gd",
 	"res://tools/RenderCacheParityProbe.gd",
 	"res://tools/CollectInputsGridParityProbe.gd",
@@ -350,19 +352,22 @@ func _check_cell_physics() -> bool:
 	var second: RefCounted = cell_script.new() as RefCounted
 	for cells in [first, second]:
 		cells.call("append_cell", 0, Vector2(0, 0), 0.5, 0)
-		cells.call("append_cell", 0, Vector2(10, 0), 0.5, 0)
-		cells.call("link_cells", 0, 1, 4.0)
+		cells.call("append_cell", 0, Vector2(30, 0), 0.5, 0)
+		# v0.55.0：第三参数改成 Cell Lab `AdhesinLink.l` 偏移（0 = 两端点重合）。
+		# 静止中心距由两侧半径派生 = 2*(r - 0.4r) = 1.2r = 8.4（r=7）。
+		cells.call("link_cells", 0, 1, 0.0)
 		cells.get("cell_prev_x")[0] = -1.0
-		cells.get("cell_prev_x")[1] = 11.0
+		cells.get("cell_prev_x")[1] = 31.0
 		physics_script.call("step", cells, 1.0 / 60.0)
 	var first_distance: float = first.call("get_position", 0).distance_to(first.call("get_position", 1))
 	var second_distance: float = second.call("get_position", 0).distance_to(second.call("get_position", 1))
 	# v0.52.1：连接改成软弹簧，不再像刚性 PBD 那样精确收敛到静止长度。
-	# 断言改为「从 10 明显收敛到 4 附近且残差有界」，确定性仍要求逐位一致。
-	if first_distance < 3.0 or first_distance > 6.0 or first.get("cell_pos_x") != second.get("cell_pos_x"):
+	# v0.55.0：静止中心距改成 1.2r（端点重合）。从 30 出发一步能拉到 8–13 区间，
+	# 多步后才逼近 8.4（收敛性由 SplitBandProbe / DivisionKickProbe 覆盖）。
+	if first_distance < 8.0 or first_distance > 13.0 or first.get("cell_pos_x") != second.get("cell_pos_x"):
 		push_error("SmokeTest: soft spring constraints must converge deterministically toward rest length (got %.4f)" % first_distance)
 		return false
-	if not is_equal_approx((float(first.get("cell_pos_x")[0]) + float(first.get("cell_pos_x")[1])) * 0.5, 5.0):
+	if not is_equal_approx((float(first.get("cell_pos_x")[0]) + float(first.get("cell_pos_x")[1])) * 0.5, 15.0):
 		push_error("SmokeTest: symmetric spring correction must preserve center of mass")
 		return false
 	var free_cells: RefCounted = cell_script.new() as RefCounted
@@ -2775,7 +2780,8 @@ func _check_multicellular_cooperation() -> bool:
 		push_error("SmokeTest: demo organism must contain motion/energy/info cell roles")
 		instance.queue_free(); return false
 	var shape: RefCounted = load("res://scripts/core/data/CellShape.gd") as RefCounted
-	var min_distance: float = _min_alive_distance(cells)
+	# v0.55.0：只看未连接对 —— 已连接细胞按 Cell Lab 端点模型静止在 1.2r，是合法的嵌入。
+	var min_distance: float = _min_unlinked_alive_distance(cells)
 	if min_distance < float(shape.call("min_center_distance")) - 0.5:
 		push_error("SmokeTest: demo multicellular cells overlap, min_distance=%.3f" % min_distance)
 		instance.queue_free(); return false
@@ -2832,6 +2838,39 @@ func _min_alive_distance(cells: RefCounted) -> float:
 			continue
 		for b in range(a + 1, alive.size()):
 			if alive[b] == 0:
+				continue
+			var distance_value: float = Vector2(
+				positions[b] - positions[a],
+				positions_y[b] - positions_y[a]
+			).length()
+			minimum = minf(minimum, distance_value)
+	return minimum
+
+## v0.55.0：连接改 Cell Lab 端点模型后，**已连接**细胞对的静止中心距是 1.2r（互相嵌入），
+## 所以「不得重叠」这条只能约束**没有连接**的细胞对。旧断言对所有细胞对取最小值，
+## 会把合法的嵌入当成缺陷。
+func _min_unlinked_alive_distance(cells: RefCounted) -> float:
+	var alive: PackedByteArray = cells.get("cell_alive")
+	var positions: PackedFloat32Array = cells.get("cell_pos_x")
+	var positions_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var link_a: PackedInt32Array = cells.get("link_cell_a")
+	var link_b: PackedInt32Array = cells.get("link_cell_b")
+	var span: int = alive.size()
+	var linked: Dictionary = {}
+	for link_index in range(mini(link_a.size(), link_b.size())):
+		var link_from: int = link_a[link_index]
+		var link_to: int = link_b[link_index]
+		if link_from < 0 or link_to < 0 or link_from >= span or link_to >= span:
+			continue
+		linked[mini(link_from, link_to) * span + maxi(link_from, link_to)] = true
+	var minimum: float = INF
+	for a in range(span):
+		if alive[a] == 0:
+			continue
+		for b in range(a + 1, span):
+			if alive[b] == 0:
+				continue
+			if linked.has(a * span + b):
 				continue
 			var distance_value: float = Vector2(
 				positions[b] - positions[a],
@@ -3118,7 +3157,8 @@ func _check_multicell_editor() -> bool:
 	var shape: RefCounted = load("res://scripts/core/data/CellShape.gd") as RefCounted
 	# v0.51.0：这里是**分叉树**而不是共线链——兄弟/祖孙细胞可以合法地比一个直径更近，
 	# 只要不是真的重叠。旧断言按共线链取「直径 - 0.5」，遇到分叉就误报，改为「不得重叠过半」。
-	var min_distance: float = _min_alive_distance(cells)
+	# v0.55.0：已连接细胞静止在 1.2r，嵌入是设计行为，重叠判据只对未连接对生效。
+	var min_distance: float = _min_unlinked_alive_distance(cells)
 	if min_distance < float(shape.call("min_center_distance")) * 0.7:
 		push_error("SmokeTest: gene-mode organism cells overlap (min=%.3f limit=%.3f)" % [
 			min_distance, float(shape.call("min_center_distance"))])
@@ -3325,13 +3365,16 @@ func _check_lifecycle_and_injectors() -> bool:
 		bus.call("execute_tick_commands", 5)
 		bus.call("enqueue", {"type": "ADHERE", "position": cells.call("get_position", same_org_peer), "delta": Vector2.ZERO, "kind": "world"})
 		bus.call("execute_tick_commands", 6)
+		# v0.55.0：连接改成端点模型后静止中心距是 1.2r（细胞像 Cell Lab 那样互相嵌入），
+		# 不再是「至少一个直径」。断言改为「落在 1.0r–1.4r」。
+		var adhere_radius: float = float(manager.get("cell_radius"))
 		var has_valid_rest: bool = false
 		for rest_value in cells.get("link_rest_length"):
-			if rest_value >= float(manager.get("cell_radius")) * 2.0:
+			if rest_value >= adhere_radius * 1.0 and rest_value <= adhere_radius * 1.4:
 				has_valid_rest = true
 				break
 		if not has_valid_rest:
-			push_error("SmokeTest: ADHERE rest length below collision diameter")
+			push_error("SmokeTest: ADHERE rest length must be about 1.2r (Cell Lab endpoint model)")
 			instance.queue_free(); return false
 
 	# (7) 光学镊子：HUD.is_drag_tool 在 DRAG 工具下为真、SPAWN 为假。
@@ -3866,7 +3909,7 @@ func _check_v0141_energy_flow_diagnostics() -> bool:
 		instance.queue_free(); return false
 	var donor: int = 0
 	var receiver: int = 1
-	if not bool(cells.call("link_cells", donor, receiver, 14.0)):
+	if not bool(cells.call("link_cells", donor, receiver, 0.0)):
 		push_error("SmokeTest: energy-flow test could not link cells")
 		instance.queue_free(); return false
 	var energies: PackedFloat32Array = cells.get("cell_energy")

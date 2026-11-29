@@ -30,7 +30,7 @@ const CELL_ARRAY_NAMES: Array[String] = [
 	"cell_radius_scale", "cell_stiffness", "cell_color_r", "cell_color_g", "cell_color_b",
 	"cell_mode", "cell_mode_depth", "cell_telomere",
 	"cell_radius_baseline", "cell_energy_scale", "cell_division_tick",
-	"cell_orientation", "link_angle",
+	"cell_orientation", "link_local_a", "link_local_b", "free_slots",
 ]
 const ORG_ARRAY_NAMES: Array[String] = [
 	"org_alive", "org_genome_id", "org_species_id", "org_parent_id",

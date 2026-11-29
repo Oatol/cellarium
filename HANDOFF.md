@@ -1,13 +1,13 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-11-28，最新版本标签 `v0.49.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-11-29，最新版本标签 `v0.55.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
 ## 0. 一句话现状
 
-我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，**v0.53.0 重建为 `3092226584`**（删除 `min_connections` 与 `child1_glue`/`child2_glue` 改变了 `Genome.hash()`；v0.54.0 全是只读渲染/UI 改动，hash 不变）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
+我们在 Godot 4.7.2 里复刻 Cell Lab 的人工生命沙盒，第一阶段玩法已基本对齐。**v0.47.0 把碰撞内核重构成 Cell Lab 式单轮软弹力**（真实皿 1024 细胞整 tick 墙钟 8801→6869 µs，碰撞段 1795→109.5 µs，16.4×），**v0.48.0 把场采样从「每 tick 两次 GPU 往返」改成「每 tick 一次整场回读 + 两次 C++ 本机查表」**（tick1 p50 −20% 量级），**v0.49.0 把 `metab_env` 的每 tick 重建表改成世代缓存 + 副作用循环下沉 C++**（3000 细胞 `metab_env` 2512.7→1301.5 µs，`metab_env_prep` 1232.3→5.1 µs）。**v0.55.0 修掉「细胞累计到 8000 左右再也不分裂」的容量缺陷，并把连接改存两侧局部角（Cell Lab 端点弹簧，静止中心距 2r→1.2r，细胞互相嵌入）**，`SCHEMA_VERSION` 9→10。state hash 基线 v0.47–v0.49 为 `114854044`，v0.50.0 重建为 `665147009`，v0.51.0 重建为 `2825738337`，v0.52.1 重建为 `3973609741`，v0.53.0 重建为 `3092226584`（v0.54.0 全是只读渲染/UI 改动、v0.55.0 只改连接与容量，`WorkerEngineProbe` 场景无连接，所以基线**仍是 `3092226584`**；带连接场景的哈希已随局部角改变）。**真实窗口当前实测：tick1 p50 4555–5214 µs、tick3 p50 12449–13396 µs，单 tick 已稳在 8 ms 预算内。** 下一个瓶颈是 `cache`（渲染缓存重建 p50 8531–8619 µs，把 3× 倍速相位帧时推到 16.66 ms）。
 
 ---
 
@@ -54,7 +54,16 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
-**v0.49.0 — metab_env 三项下沉（当前版本）**
+**v0.55.0 — 8000 细胞容量墙 + 连接改两侧局部角（当前版本）**
+- **「累计到 8000 左右再也不分裂」**：`append_cell`/`divide_cell` 用 `size() >= max_cell_capacity` 判容量，而 `size()` 是**含死亡槽位的数组长度、只增不减**（`remove_cell` 只置 `cell_alive=0`，全工程无压缩）→ 容量实际是「累计出生上限」，到 8000 后即使大批死亡也永久冻结。用户截图「活体 7997 / 累计出生 2」正是这个墙。
+- 修法：`free_slots` 后进先出复用栈 + `_reset_cell_slot()`（把每一个逐细胞数组写回缺省值）+ 闸门换 `has_free_slot()`。**新增逐细胞数组必须同步加进 `_reset_cell_slot()`。**
+- 连带：`_apply_autonomous_lifecycle()` 分裂后从未记出生统计（「累计出生」恒为 2），已补；槽位复用后 `child_index` 不再是数组末尾，`energies` 快照必须在 `divide_cell` 之后重读，否则整表写回会把死者复活。
+- **连接**：`link_angle`（世界角，求解器根本不读）→ `link_local_a`/`link_local_b` + Cell Lab 端点弹簧（臂长 = `r − 0.4·min(r) + offset`），静止中心距 **2r→1.2r**，细胞互相嵌入；撕裂判据改端点距；`resolve_collisions_soft` 跳过已连接对；原生 16→22 参并回写 `orientation`；`SCHEMA_VERSION` 9→10（旧档反推局部角）。
+- **踩坑**：旋转约束最初写成「臂指向对方端点」，折叠时两端点重合 → 方向无定义 → 跳过 → 零推力链条自己弯掉（`chain_nobehavior` span_y 0→3.3）。改成「两臂反平行」后恢复 `span_y=0.0`。
+- 闸门：`CellSlotReuseProbe 32/0`、`PhysicsStepParityProbe 2501/0`、`LinkDeriveProbe 0`、`SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、`SplitBandProbe 4/0`、`DivisionKickProbe 0`、`NativeParityProbe OK`、`SmokeTest SCRIPTS=105 FAILURES=0`、`WorkerEngineProbe hash=3092226584`、`PreviewExtentProbe 20/0`。
+- **已知未修**：`RenderCacheParityProbe` 自 v0.50/v0.52 渲染重构后 GDScript 兜底批三角与 C++ `batch_*` 分叉（`128493 vs 82413`），遗留视图路径，不影响 state hash。
+
+**v0.49.0 — metab_env 三项下沉**
 - 定位：`metab_env_prep` 占 `metab_env` 的一半（3000 细胞 1232.3 / 2512.7 µs），每 tick 遍历 `genomes` 重建 `respiration` / `nutrition_priority` 两张按个体表 —— 而它们只在基因变化时才会变。
 - 改动：两张表并入按世代失效的原生缓存；`compute_environment_batch` 新增 `consume_cells` 输出；新增 `apply_environment_outcome()` 把逐细胞副作用 + 账本分组整段下沉（裸指针 + 256 定长桶单遍）；`EnergyLedger.record_batch()` 改单遍扫描 + 环形缓冲。
 - A/B（`MetabolismBreakdownProbe`，3000 细胞 / 60 tick / native）：`metab_env` 2512.7→**1301.5 µs（−48.2%）**、`metab_env_prep` 1232.3→**5.1 µs（−99.6%）**。
@@ -248,10 +257,12 @@ eager 模式下 1025 细胞的分段：
 
 **任何改动的固定流程**：分段计时定位 → 同会话 A/B → 双工程 SmokeTest + NativeParityProbe + WorkerEngineProbe + FieldMirrorParityProbe + LedgerBatchParityProbe + 真实窗口 flat parity → 如实记录 `cpu_budget_met` → CHANGELOG / 分析文档 / 技术设计文档 / 项目记忆同步 → 提交 + tag + push。
 
-**改物理/连接/分裂时必须额外跑的三道**（v0.52 起）：
-- `PhysicsStepParityProbe`：`checked=2001 failures=0`，含 `break_links` 逐位一致。
-- `LinkDeriveProbe`：`failures=0`，`native_us` 应为个位数（1025 细胞 / 999 连接）。
+**改物理/连接/分裂时必须额外跑的三道**（v0.52 起，v0.55.0 更新读数）：
+- `PhysicsStepParityProbe`：`checked=2501 failures=0`。**v0.55.0 起它直接调用真实 `CellPhysics.step()` 作参考**（不再手抄算式，抄写版会随实现漂移而失效）；450 连接 / 500 细胞 / 随机局部角，位置·prev·朝向逐位一致，两侧撕裂数相同。
+- `LinkDeriveProbe`：`failures=0`，`native_us` 应为个位数（1025 细胞 / 999 连接，实测 2 µs；GDScript 回退 291 µs）。
 - `SplitAxisProbe`：`RESULT failures=0`，四用例瞬间 `axis_dy=0.000` —— **分裂排布只由分裂轴决定**（技术设计文档 §4.5 不变式）。
+- `CellSlotReuseProbe`（v0.55.0 新增）：`checks=32 failures=0`。**容量必须约束存活数**：`CellArray.size()` 含死亡槽位只增不减，不能拿来判容量；释放槽位后必须能继续分裂且复用槽位状态干净。
+- `SplitBandProbe`（v0.55.0 起是连接模型的回归闸门）：`checks=4 failures=0`，其中 `chain_nobehavior` 必须 `span_y < 0.5` —— 零推力链条必须完全共线。**两臂反平行约束写错（例如按「指向对方端点」求误差）会让折叠态失去恢复力，这条断言立刻炸**。
 
 **改渲染 / 预览画布时必须额外跑的几道**（v0.53.0 起，v0.54.0 补齐）：
 - `CellExtentProbe`（`--script`，真实 Vulkan 窗口）：`half_width == half_height == half_diagonal`，
@@ -273,6 +284,10 @@ eager 模式下 1025 细胞的分段：
   `if (motherGene.E && 20 > cell.l && 20 > cell2.l)` 一条路径，两者都没有对应物（v0.53.0 已删除）。
 - **靠「加宽 quad」以外的手段修八边形**：细胞被裁是 quad 几何边界，只能在 quad 尺寸或
   shader 的 UV 归一上解决；`aa` 必须设上限，否则小细胞时轮廓外沿照样越界。
+- **用 `CellArray.size()` 判容量**（v0.55.0）：`size()` 是含死亡槽位的数组长度、只增不减，
+  用它判容量等于「累计出生上限」，到顶后即使大批死亡也永久冻结。判容量只能用 `has_free_slot()`。
+- **把旋转约束写成「臂指向对方端点」**（v0.55.0）：折叠时两臂端点恰好重合，方向无定义 →
+  退化成 `continue` → 折叠态没有恢复力。必须是「两臂反平行」。
 
 **测量纪律（本轮新增，务必遵守）**：
 - 跑真实窗口基准前先确认没有残留 Godot 进程（`Get-Process | Where ProcessName -like "Godot*"`）。一个残留进程就能让 `dispatch+sync` 从 567 µs 涨到 4787 µs。

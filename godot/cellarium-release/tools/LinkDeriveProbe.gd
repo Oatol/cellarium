@@ -31,8 +31,9 @@ func _initialize() -> void:
 		var b: int = rng.randi_range(0, CELL_COUNT - 1)
 		if a == b:
 			b = (b + 1) % CELL_COUNT
-		# 用 link_cells 走真实建连路径（含偏移折算），避免手工拼数组掩盖签名错误。
-		cells.call("link_cells", a, b, 14.0, NAN, 1.2 * CELL_RADIUS)
+		# v0.55.0：第三参数是 Cell Lab `AdhesinLink.l` 偏移（0 = 端点重合 → 静止中心距 1.2r）。
+		# 这里取 5.6 让静止中心距落在 14 附近，验证派生公式对偏移的处理。
+		cells.call("link_cells", a, b, 5.6, NAN)
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
 	var offsets: PackedFloat32Array = cells.get("link_offset")

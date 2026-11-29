@@ -482,21 +482,28 @@ func advance_physics_tick(dt: float) -> void:
 		var stepped: Dictionary = native_spatial.call("step_verlet_and_links",
 			cells.get("cell_pos_x"), cells.get("cell_pos_y"),
 			cells.get("cell_prev_x"), cells.get("cell_prev_y"), cells.get("cell_alive"),
-			cells.get("link_cell_a"), cells.get("link_cell_b"), cells.get("link_rest_length"),
-			cells.get("cell_link_count"),
+			cells.get("link_cell_a"), cells.get("link_cell_b"),
+			cells.get("link_offset"), cells.get("cell_link_count"),
+			cells.get("cell_orientation"), cells.get("link_local_a"), cells.get("link_local_b"),
+			cells.get("cell_radius_scale"), cell_radius,
+			float(physics_constants.get("LINK_GAP_RATIO", 0.4)),
 			float(physics_constants.get("DAMPING", 0.98)),
 			int(physics_constants.get("CONSTRAINT_ITERATIONS", 2)),
 			float(physics_constants.get("LINK_STIFFNESS", 0.55)),
 			float(physics_constants.get("LINK_HARDEN_GAIN", 2.0)),
 			float(physics_constants.get("LINK_HARDEN_RATIO", 2.5)),
 			float(physics_constants.get("LINK_VELOCITY_DAMPING", 0.12)),
-			float(physics_constants.get("LINK_TEAR_RATIO", 2.4)))
+			float(physics_constants.get("LINK_TEAR_RATIO", 2.4)),
+			float(physics_constants.get("LINK_ROTATION_GAIN", 0.10)),
+			float(physics_constants.get("LINK_ROTATION_MAX_STEP", 0.08)))
 		perf_probe.call("end", "phys_verlet")
 		perf_probe.call("begin", "phys_verlet_write")
 		cells.set("cell_pos_x", stepped["pos_x"])
 		cells.set("cell_pos_y", stepped["pos_y"])
 		cells.set("cell_prev_x", stepped["prev_x"])
 		cells.set("cell_prev_y", stepped["prev_y"])
+		# v0.55.0：连接对朝向的约束在物理段结算，必须写回朝向（推进沿朝向，下一 tick 生效）。
+		cells.set("cell_orientation", stepped["orientation"])
 		# v0.52.1：内核只报索引，不改连接数组。倒序删除避免索引位移。
 		var broken: PackedInt32Array = stepped.get("break_links", PackedInt32Array())
 		if not broken.is_empty():
@@ -506,7 +513,7 @@ func advance_physics_tick(dt: float) -> void:
 		perf_probe.call("end", "phys_verlet_write")
 	else:
 		perf_probe.call("begin", "phys_verlet_fallback")
-		CELL_PHYSICS_SCRIPT.call("step", cells, dt)
+		CELL_PHYSICS_SCRIPT.call("step", cells, dt, cell_radius)
 		perf_probe.call("end", "phys_verlet_fallback")
 	if native_spatial != null:
 		# v0.47.0：Cell Lab 式单轮软弹力碰撞。旧 resolve_collisions 是 6 轮迭代 +
@@ -519,7 +526,8 @@ func advance_physics_tick(dt: float) -> void:
 			var coll: Dictionary = native_spatial.call("resolve_collisions_soft",
 				cells.get("cell_pos_x"), cells.get("cell_pos_y"), cells.get("cell_alive"),
 				cells.get("cell_radius_scale"), cells.get("cell_stiffness"),
-				cell_radius, 0.0, float(physics_constants.get("COLLISION_SOFTNESS", 1.0)))
+				cell_radius, 0.0, float(physics_constants.get("COLLISION_SOFTNESS", 1.0)),
+				cells.get("link_cell_a"), cells.get("link_cell_b"))
 			perf_probe.call("end", "phys_collision")
 			perf_probe.call("begin", "phys_collision_write")
 			cells.set("cell_pos_x", coll["pos_x"])
@@ -1046,14 +1054,17 @@ func _apply_autonomous_lifecycle() -> void:
 		elif gene_mode:
 			radius_scale = float(cells.call("get_radius_scale", cell_index))
 			ratio = clampf(float(genome.get("split_ratio")), 0.05, 0.95)
-		var division_separation: float = maxf(autonomous_division_separation, cell_radius * 2.0 * radius_scale)
-		# v0.21.0：Cell Lab e(double) 还原——出生中心距 0.2r（半径当帧保持母半径 → 两个贴靠半圆），
-		# 连接静止长度仍为 2r，下一 tick 的接触排斥/弹簧把它们弹开。分裂本身零力。
+		# v0.21.0：Cell Lab e(double) 还原 —— 出生中心距 0.2r（半径当帧保持母半径 → 两个贴靠半圆）。
+		# v0.55.0：连接改成端点模型后不再需要 `division_separation`（静止目标是端点重合 = 1.2r），
+		# 出生位置仍按 0.2r，由下一 tick 的连接约束把它们拉到 1.2r。
 		var birth_separation: float = maxf(0.5, cell_radius * 0.2 * radius_scale)
 		var birth_origin: Vector2 = cells.call("get_position", cell_index)
 		var child_index: int = int(cells.call("divide_cell", cell_index, split_axis, birth_separation))
 		if child_index < 0:
 			continue
+		# v0.55.0：槽位复用后 `child_index` 可能不是数组末尾，`energies` 快照在该 index 上
+		# 还留着上一个死者的值。必须在 divide_cell 之后重读，否则下面整表写回会把它复活。
+		energies = cells.get("cell_energy")
 		var add_limit: int = maxi(int(cell_counts[org_id]) + 1, max_cells)
 		if not bool(organisms.call("add_developed_cell", org_id, child_index, add_limit)):
 			cells.call("remove_cell", child_index)
@@ -1112,18 +1123,22 @@ func _apply_autonomous_lifecycle() -> void:
 		if float(energies[cell_index]) < daughter_floor:
 			_remove_cell_with_cause(cell_index, int(ORGANISM_STORE_SCRIPT.get_script_constant_map()["DEATH_STARVATION"]))
 			continue
+		# v0.55.0：分裂此前**从不写统计**，「累计出生」只统计过合子注册（面板显示 2），
+		# 与真实种群增长完全脱节。按个体所属物种补记一次出生。
+		var species_ids_now: PackedInt32Array = organisms.get("org_species_id")
+		if org_id >= 0 and org_id < species_ids_now.size():
+			species_system.call("record_birth", int(species_ids_now[org_id]), _sim_tick)
+		statistics.call("record_birth")
 
 		# v0.14.1：成熟后的自主分裂同样遵守黏附素语义，亲子自动建连。
 		# v0.16.0：受当前模式 max_connections 上限约束。
 		# v0.53.0：删除 min_connections 软补连 —— Cell Lab 没有对应机制，它会在
 		# 「生成黏附素」未勾选时凭空补出连接，正是本次报告的 bug。
-		var rest_length: float = maxf(division_separation, cell_radius * 2.0 * radius_scale)
-		# v0.52.1：建连时把「超出 Cell Lab 静止基准的分离量」存成偏移，之后静止长度
-		# 每 tick 由当前半径派生（`derive_link_rest_lengths`）。亲子此刻半径同倍率。
-		var rest_base: float = CELL_PHYSICS_SCRIPT.call("link_rest_base",
-			cell_radius * radius_scale, cell_radius * radius_scale)
+		# v0.55.0：连接改存两侧局部角（Cell Lab `Adink.c/.d`），建连方向 = 分裂轴。
+		# `offset`（Cell Lab `link.l`）取 0：静止目标是「两端点重合」→ 中心距 1.2r，
+		# 细胞像 Cell Lab 那样互相嵌入。旧的 `division_separation` 只用于出生位置。
 		if glue and _can_add_link(genome, cell_index, child_index):
-			cells.call("link_cells", cell_index, child_index, rest_length, NAN, rest_base)
+			cells.call("link_cells", cell_index, child_index, 0.0, split_axis)
 		# v0.18.0：端粒按细胞谱系递减，归零时母子同死（Cell Lab Gene.B[6]）。
 		if gene_mode:
 			var parent_telomere: int = int(cells.call("decrement_telomere", cell_index))
@@ -1709,18 +1724,15 @@ func _apply_tool_command(command: Dictionary) -> int:
 					last_tool_message = "黏附连接：第一枚附近没有第二枚细胞"
 					return -1
 				b = candidates[0]
-			var rest_length: float = maxf(14.0, cell_radius * 2.0)
-			# v0.52.1：工具黏附同样走「静止基准 + 偏移」，之后跟随半径派生。
-			var rest_base: float = CELL_PHYSICS_SCRIPT.call("link_rest_base",
-				cell_radius * float(cells.call("get_radius_scale", a)),
-				cell_radius * float(cells.call("get_radius_scale", b)))
-			var linked: bool = bool(cells.call("link_cells", a, b, rest_length, NAN, rest_base))
+			# v0.55.0：工具黏附走同一套端点模型，偏移取 0（端点重合），方向取两细胞连线。
+			var link_direction: float = _angle_between(a, b)
+			var linked: bool = bool(cells.call("link_cells", a, b, 0.0, link_direction))
 			if not linked:
 				last_tool_message = "黏附连接失败：两细胞需同个体且未连接"
 				adhesion_anchor = -1
 				return -1
 			adhesion_anchor = -1
-			last_tool_message = "黏附连接成功：#%d ↔ #%d · 静息长度 %.1f" % [a, b, rest_length]
+			last_tool_message = "黏附连接成功：#%d ↔ #%d · 静止中心距约 %.1fr" % [a, b, 1.2]
 			tool_diagnostics["ADHERE"] = int(tool_diagnostics["ADHERE"]) + 1
 			return b
 		"INJECT_GENOME":
@@ -2143,10 +2155,11 @@ func get_state_hash() -> int:
 	for array_name in ["cell_radius_baseline", "cell_energy_scale", "cell_division_tick", "cell_orientation"]:
 		for value in cells.get(array_name):
 			hash_value = _hash_int(hash_value, int(round(float(value) * 1000000.0)))
-	# v0.52.1：`link_offset` 是连接静止长度的持久来源（`link_rest_length` 已降级为派生缓存）。
-	for array_name in ["link_cell_a", "link_cell_b", "link_rest_length", "link_offset", "link_angle"]:
+	# v0.55.0：连接改存两侧局部角（`link_local_a/b`），世界角不再持久化；
+	# `link_rest_length` 仍作为派生缓存参与 hash（它是当前半径的函数，改半径即改 hash）。
+	for array_name in ["link_cell_a", "link_cell_b", "link_rest_length", "link_offset", "link_local_a", "link_local_b"]:
 		for value in cells.get(array_name):
-			var quantized: int = int(round(float(value) * 1000000.0)) if array_name == "link_rest_length" or array_name == "link_offset" or array_name == "link_angle" else int(value)
+			var quantized: int = int(round(float(value) * 1000000.0)) if array_name != "link_cell_a" and array_name != "link_cell_b" else int(value)
 			hash_value = _hash_int(hash_value, quantized)
 	for array_name in ["org_alive", "org_genome_id", "org_species_id", "org_parent_id", "org_age", "org_health", "org_death_cause", "org_state", "org_instruction_mask", "org_dev_cursor", "cell_offset", "cell_count"]:
 		for value in organisms.get(array_name):
@@ -2234,3 +2247,15 @@ func get_organism_count() -> int:
 		if alive != 0:
 			count += 1
 	return count
+
+## v0.55.0：容量诊断。`slots` 是数组长度（含死亡槽位），`free` 是复用栈长度，
+## `paused=true` 表示没有可用槽位 —— 此时**所有分裂都会被拒绝**。面板必须显式说明，
+## 否则「到某个数量就不分裂」永远看起来像 bug。
+func get_capacity_diagnostics() -> Dictionary:
+	return {
+		"alive": int(cells.call("alive_count")),
+		"slots": int(cells.call("size")),
+		"capacity": maxi(1, global_cell_capacity),
+		"free": (cells.get("free_slots") as PackedInt32Array).size(),
+		"paused": not bool(cells.call("has_free_slot")),
+	}

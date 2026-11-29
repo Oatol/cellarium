@@ -51,25 +51,36 @@ public:
 	// 保留用于 A/B 与回放兼容。
 	// cell_size <= 0 → 内核按「2 × cell_radius × 存活细胞最大半径倍率」自动推导，
 	// 保证 9 格邻域不漏对（推导公式与 GDScript 回退路径逐位同序）。
+	// v0.55.0: link_a/link_b 用于跳过**已连接**细胞对的接触排斥。Cell Lab 的
+	// 连接把静止中心距压到 1.2r，细胞像真实组织那样互相嵌入（渲染时用共享弦切出
+	// 直边）；若接触仍把连接对推到相切 2r，连接会被永久拉长、两种约束互相打架。
 	Dictionary resolve_collisions_soft(const PackedFloat32Array &pos_x,
 			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
 			const PackedFloat32Array &radius_scales,
 			const PackedFloat32Array &stiffnesses, double cell_radius,
-			double cell_size, double softness);
+			double cell_size, double softness,
+			const PackedInt32Array &link_a, const PackedInt32Array &link_b);
 
 	// v0.34.0: exact port of CellPhysics.step() Verlet integration plus
 	// _solve_links() constraint iterations. Side-effect-free; returns new arrays.
 	// v0.52.1: 连接求解从刚性 PBD 投影改为软弹簧（Cell Lab `CellWorld` 连接力模型的
 	// 位置空间等价形式）：每轮只消除 stiffness×硬化×连接数分摊 比例的误差，
 	// 再对端点相对速度加阻尼。参数与 CellPhysics 的同名常量一一对应。
+	// v0.55.0: Cell Lab 端点模型。连接约束的是「两侧端点重合」而不是中心距：
+	//   endpoint = center + (r - gap*min(r_a,r_b) + offset) 沿 (orientation + local angle)
+	// 局部角建连时写死（AdhesinLink.c/.d），所以细胞转动会带动端点 —— 连接因此约束朝向。
 	Dictionary step_verlet_and_links(const PackedFloat32Array &pos_x,
 			const PackedFloat32Array &pos_y, const PackedFloat32Array &prev_x,
 			const PackedFloat32Array &prev_y, const PackedByteArray &alive,
 			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
-			const PackedFloat32Array &rest_lengths,
-			const PackedByteArray &link_counts, double damping,
-			int constraint_iterations, double stiffness, double harden_gain,
-			double harden_ratio, double velocity_damping, double tear_ratio);
+			const PackedFloat32Array &link_offsets, const PackedByteArray &link_counts,
+			const PackedFloat32Array &orientations,
+			const PackedFloat32Array &local_a, const PackedFloat32Array &local_b,
+			const PackedFloat32Array &radius_scales, double cell_radius,
+			double gap_ratio, double damping, int constraint_iterations,
+			double stiffness, double harden_gain, double harden_ratio,
+			double velocity_damping, double tear_ratio, double rotation_gain,
+			double rotation_max_step);
 
 	// v0.52.1: 每 tick 由当前半径派生连接的静止长度。Cell Lab 的静止目标不是常量，
 	// 而是「两侧端点重合」：端点位于中心 + (r − gap_ratio·min(r_a,r_b)) 沿连接方向，

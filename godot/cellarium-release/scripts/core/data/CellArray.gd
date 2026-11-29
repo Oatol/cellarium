@@ -9,6 +9,11 @@ const BEHAVIOR_OUTPUT_COUNT: int = 6
 const DEFAULT_MAX_CELL_CAPACITY: int = 8000
 
 var max_cell_capacity: int = DEFAULT_MAX_CELL_CAPACITY
+## v0.55.0：死亡槽位复用栈（后进先出）。`size()` 只增不减（`remove_cell` 只把
+## `cell_alive` 置 0），若按 `size()` 判容量，累计出生达到上限后槽位永久耗尽 ——
+## 这就是「细胞累计到 8000 左右后再也不分裂」的根因。Cell Lab 的 `CellWorld`
+## 用尾槽换删，语义等价于「容量 = 存活数上限」，因此这里维护空闲栈。
+var free_slots: PackedInt32Array = PackedInt32Array()
 
 var cell_pos_x: PackedFloat32Array = PackedFloat32Array()
 var cell_pos_y: PackedFloat32Array = PackedFloat32Array()
@@ -45,10 +50,17 @@ var cell_telomere: PackedInt32Array = PackedInt32Array()
 ## >=0=上次分裂 tick。取代旧「按个体」串行闸门，让每个细胞独立 cooldown → 链按 1/2/4/8 倍增。
 ## 属于确定性状态，进 hash/存档。
 var cell_division_tick: PackedInt32Array = PackedInt32Array()
-## v0.29.0：细胞朝向（世界弧度）与连接世界方向角，来自 Cell Lab Cell.k / Link.c 的
-## 方向语义；用于分裂旧连接重分配与 FLAGELLOCYTE 后向连接校验。进 hash/存档。
+## v0.29.0：细胞朝向（世界弧度），来自 Cell Lab `Cell.k`；用于分裂旧连接重分配、
+## FLAGELLOCYTE 后向连接校验，以及 v0.55.0 起的连接端点方向。进 hash/存档。
 var cell_orientation: PackedFloat32Array = PackedFloat32Array()
-var link_angle: PackedFloat32Array = PackedFloat32Array()
+## v0.55.0：连接改存**两侧各自局部角**（Cell Lab `AdhesinLink.c/.d`）：
+##   `link_local_a = 建连方向(a→b) − 细胞 a 的朝向`
+##   `link_local_b = 建连方向(b→a) − 细胞 b 的朝向`
+## 端点位置 = 中心 + (r − gap·min + offset) 沿 `朝向 + 局部角`，因此细胞一转，
+## 端点跟着转 → 连接对朝向产生约束。旧实现只存一个世界角且求解器不读它，
+## 连接退化成纯距离弹簧（「屈曲成团」的结构性根因）。
+var link_local_a: PackedFloat32Array = PackedFloat32Array()
+var link_local_b: PackedFloat32Array = PackedFloat32Array()
 ## v0.52.1：连接的静止长度偏移（世界单位）。Cell Lab 的静止目标不是常量 ——
 ## 端点位于「中心 + (r − 0.4·min(r_a,r_b)) 沿连接方向」，两端点重合时中心距 = r_a + r_b − 0.8·min，
 ## 因此静止长度必须每 tick 由当前半径派生（`CellPhysics.derive_link_rest_lengths`）。
@@ -58,6 +70,14 @@ var link_offset: PackedFloat32Array = PackedFloat32Array()
 func append_cell(org_id: int, position: Vector2, energy: float, type_id: int = 0) -> int:
 	if org_id < 0 or type_id < 0 or type_id > 255 or energy < 0.0:
 		return -1
+	# v0.55.0：优先复用死亡槽位（Cell Lab 尾槽换删）。复用必须把该槽的**每个**逐细胞
+	# 字段写回默认值，否则新细胞会继承上一个死者的模式槽/端粒/神经权重。
+	if free_slots.size() > 0:
+		var reused: int = int(free_slots[free_slots.size() - 1])
+		free_slots.resize(free_slots.size() - 1)
+		if reused >= 0 and reused < size() and cell_alive[reused] == 0:
+			_reset_cell_slot(reused, org_id, position, energy, type_id)
+			return reused
 	if size() >= maxi(1, max_cell_capacity):
 		return -1
 	var index: int = size()
@@ -90,6 +110,44 @@ func append_cell(org_id: int, position: Vector2, energy: float, type_id: int = 0
 	cell_orientation.append(0.0)
 	return index
 
+## v0.55.0：把死亡槽位重置为一个全新的细胞。字段集合必须与 `append_cell` 的追加分支
+## 逐一对应；新增逐细胞数组时两处都要改（漏一处就会继承死者状态）。
+func _reset_cell_slot(index: int, org_id: int, position: Vector2, energy: float, type_id: int) -> void:
+	cell_pos_x[index] = position.x
+	cell_pos_y[index] = position.y
+	cell_prev_x[index] = position.x
+	cell_prev_y[index] = position.y
+	cell_energy[index] = energy
+	cell_alive[index] = 1
+	cell_type[index] = type_id
+	cell_org_id[index] = org_id
+	cell_link_count[index] = 0
+	var expression_base: int = index * 8
+	for i in range(8):
+		expression_weights[expression_base + i] = 0.0
+	var neural_base: int = index * NEURAL_WEIGHT_COUNT
+	for i in range(NEURAL_WEIGHT_COUNT):
+		neural_weights[neural_base + i] = 0.0
+	var output_base: int = index * BEHAVIOR_OUTPUT_COUNT
+	for i in range(BEHAVIOR_OUTPUT_COUNT):
+		behavior_intents[output_base + i] = 0.0
+	cell_radius_scale[index] = 1.0
+	cell_radius_baseline[index] = 1.0
+	cell_energy_scale[index] = 1.0
+	cell_stiffness[index] = 1.0
+	cell_color_r[index] = -1.0
+	cell_color_g[index] = -1.0
+	cell_color_b[index] = -1.0
+	cell_mode[index] = 0
+	cell_mode_depth[index] = 0
+	cell_telomere[index] = -1
+	cell_division_tick[index] = -2
+	cell_orientation[index] = 0.0
+
+## v0.55.0：还有没有可用槽位（复用栈非空，或数组尚未长到容量）。
+func has_free_slot() -> bool:
+	return free_slots.size() > 0 or size() < maxi(1, max_cell_capacity)
+
 func size() -> int:
 	return cell_org_id.size()
 
@@ -107,7 +165,8 @@ func divide_cell(index: int, angle: float, separation: float = 1.0) -> int:
 		return -1
 	if int(cell_link_count[index]) >= MAX_LINKS_PER_CELL:
 		return -1
-	if size() >= maxi(1, max_cell_capacity):
+	# v0.55.0：容量判据改成「还有没有可用槽位」—— 复用栈非空时 `size()` 已顶到上限也能分裂。
+	if not has_free_slot():
 		return -1
 	var org_id: int = cell_org_id[index]
 	var child_energy: float = cell_energy[index] * 0.5
@@ -300,37 +359,43 @@ func remove_cell(index: int) -> float:
 			link_rest_length.remove_at(link_index)
 			if link_index < link_offset.size():
 				link_offset.remove_at(link_index)
-			if link_index < link_angle.size():
-				link_angle.remove_at(link_index)
+			if link_index < link_local_a.size():
+				link_local_a.remove_at(link_index)
+			if link_index < link_local_b.size():
+				link_local_b.remove_at(link_index)
 	cell_alive[index] = 0
 	cell_energy[index] = 0.0
+	# v0.55.0：把槽位交回空闲栈，后续 `append_cell` 复用（容量语义 = 存活数上限）。
+	free_slots.append(index)
 	return released_energy
 
-## v0.52.1：`base_length` 是「Cell Lab 派生的静止中心距」（`r_a + r_b − 0.8·min`）。
-## 传入时存 `rest_length − base_length` 作为偏移，之后每 tick 由当前半径重新派生；
-## 不传时偏移记 0（静止目标就是两端点重合）。缺省保持向后兼容，行为与旧实现逐位一致。
-func link_cells(a: int, b: int, rest_length: float, angle_world: float = NAN, base_length: float = NAN) -> bool:
-	if a < 0 or b < 0 or a >= size() or b >= size() or a == b or rest_length <= 0.0:
+## v0.55.0：连接改存两侧局部角。`offset` 是 Cell Lab `AdhesinLink.l`（在「半径内缩」之上
+## 再拉长的量，缺省 0 = 两端点重合）；`angle_world` 是建连方向（a→b），缺省按位置推导。
+## 两侧局部角在这里一次性算好，之后细胞的朝向变化会自动带动端点。
+func link_cells(a: int, b: int, offset: float = 0.0, angle_world: float = NAN) -> bool:
+	if a < 0 or b < 0 or a >= size() or b >= size() or a == b or offset < 0.0:
 		return false
 	if cell_org_id[a] != cell_org_id[b] or int(cell_link_count[a]) >= MAX_LINKS_PER_CELL or int(cell_link_count[b]) >= MAX_LINKS_PER_CELL:
 		return false
 	if has_link(a, b):
 		return false
-	var stored_angle: float = angle_world
-	if is_nan(stored_angle):
+	var direction: float = angle_world
+	if is_nan(direction):
 		var delta: Vector2 = get_position(b) - get_position(a)
-		stored_angle = atan2(delta.y, delta.x) if delta.length_squared() > 0.0 else 0.0
-	var stored_offset: float = 0.0
-	if not is_nan(base_length):
-		stored_offset = maxf(0.0, rest_length - base_length)
+		direction = atan2(delta.y, delta.x) if delta.length_squared() > 0.0 else 0.0
 	link_cell_a.append(a)
 	link_cell_b.append(b)
-	link_rest_length.append(rest_length)
-	link_offset.append(stored_offset)
-	link_angle.append(stored_angle)
+	link_rest_length.append(0.0)   # 派生缓存，derive_link_rest_lengths 之后填
+	link_offset.append(offset)
+	link_local_a.append(_wrap_angle(direction - get_orientation(a)))
+	link_local_b.append(_wrap_angle(direction + PI - get_orientation(b)))
 	cell_link_count[a] += 1
 	cell_link_count[b] += 1
 	return true
+
+## 局部角统一归一到 (−π, π]，避免存档/哈希随累积旋转漂移。
+static func _wrap_angle(value: float) -> float:
+	return wrapf(value, -PI, PI)
 
 func has_link(a: int, b: int) -> bool:
 	for link_index in range(link_cell_a.size()):
@@ -338,11 +403,11 @@ func has_link(a: int, b: int) -> bool:
 			return true
 	return false
 
-## v0.29.0：旧连接重分配的原子写接口。仅改端点/方向，不改静止长度（Cell Lab Link.a() 深拷贝继承）。
+## v0.55.0：连接在某一端看到的世界方向 = 该端朝向 + 该端局部角（Cell Lab `Link.c + Cell.k`）。
 func get_link_angle(link_index: int) -> float:
-	if link_index < 0 or link_index >= link_angle.size():
+	if link_index < 0 or link_index >= link_cell_a.size() or link_index >= link_local_a.size():
 		return 0.0
-	return float(link_angle[link_index])
+	return _wrap_angle(get_orientation(link_cell_a[link_index]) + float(link_local_a[link_index]))
 
 func set_link_endpoint(link_index: int, new_a: int, new_b: int, angle_world: float) -> bool:
 	if link_index < 0 or link_index >= link_cell_a.size() or new_a < 0 or new_b < 0 \
@@ -362,8 +427,11 @@ func set_link_endpoint(link_index: int, new_a: int, new_b: int, angle_world: flo
 		cell_link_count[new_b] += 1
 		link_cell_a[link_index] = new_a
 		link_cell_b[link_index] = new_b
-	if link_index < link_angle.size():
-		link_angle[link_index] = angle_world
+	# 端点换了，两侧局部角必须按新端点的新朝向重算（Cell Lab 在建连时一次性写 c/d）。
+	if link_index < link_local_a.size():
+		link_local_a[link_index] = _wrap_angle(angle_world - get_orientation(new_a))
+	if link_index < link_local_b.size():
+		link_local_b[link_index] = _wrap_angle(angle_world + PI - get_orientation(new_b))
 	return true
 
 func remove_link(link_index: int) -> bool:
@@ -375,11 +443,14 @@ func remove_link(link_index: int) -> bool:
 	if b >= 0 and b < size(): cell_link_count[b] -= 1
 	link_cell_a.remove_at(link_index)
 	link_cell_b.remove_at(link_index)
-	link_rest_length.remove_at(link_index)
+	if link_index < link_rest_length.size():
+		link_rest_length.remove_at(link_index)
 	if link_index < link_offset.size():
 		link_offset.remove_at(link_index)
-	if link_index < link_angle.size():
-		link_angle.remove_at(link_index)
+	if link_index < link_local_a.size():
+		link_local_a.remove_at(link_index)
+	if link_index < link_local_b.size():
+		link_local_b.remove_at(link_index)
 	return true
 
 func is_symmetric_link(cell_index: int) -> bool:

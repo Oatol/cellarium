@@ -15,6 +15,8 @@ extends SceneTree
 ##            不用内核返回的瞬时 max（Gauss-Seidel 顺序处理会产生瞬时尖峰，会误判）。
 
 const CELL_RADIUS: float = 7.0
+## v0.55.0：`resolve_collisions_soft` 多两个参数（连接对跳过接触），本探针不建连。
+var _no_links: PackedInt32Array = PackedInt32Array()
 const DISH_RADIUS: float = 240.0
 const CELL_SIZE: float = 64.0
 const REPEAT: int = 20
@@ -66,7 +68,7 @@ func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 
 	# 预热一次，避免首次调用的惰性初始化计入。
 	_spatial.call("resolve_collisions", px, py, alive, scales, stiffs, CELL_RADIUS, old_cs, 6)
-	_spatial.call("resolve_collisions_soft", px, py, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0)
+	_spatial.call("resolve_collisions_soft", px, py, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0, _no_links, _no_links)
 
 	# --- 旧路径：6 轮迭代 ---
 	var t0: int = Time.get_ticks_usec()
@@ -80,7 +82,7 @@ func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 	var t2: int = Time.get_ticks_usec()
 	var new_res: Dictionary = {}
 	for r in range(REPEAT):
-		new_res = _spatial.call("resolve_collisions_soft", px, py, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0) as Dictionary
+		new_res = _spatial.call("resolve_collisions_soft", px, py, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0, _no_links, _no_links) as Dictionary
 	var t3: int = Time.get_ticks_usec()
 	var new_us: float = float(t3 - t2) / float(REPEAT)
 
@@ -100,7 +102,7 @@ func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 		var cur_y: PackedFloat32Array = py
 		var curve: Array[String] = ["%.3f" % _max_pen(cur_x, cur_y, alive, r_eff)]
 		for step in range(10):
-			var r: Dictionary = _spatial.call("resolve_collisions_soft", cur_x, cur_y, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0) as Dictionary
+			var r: Dictionary = _spatial.call("resolve_collisions_soft", cur_x, cur_y, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0, _no_links, _no_links) as Dictionary
 			cur_x = r["pos_x"]
 			cur_y = r["pos_y"]
 			if step in [0, 1, 2, 4, 9]:

@@ -366,11 +366,60 @@ Dictionary CellSpatial::resolve_collisions(const PackedFloat32Array &pos_x_in,
 //      ≤ cell_size，而 |Δ|∞ ≤ |Δ|₂，所以要保证不漏对必须 cell_size ≥ 最大接触距离。
 //      旧路径写死 64.0，而典型细胞直径只有 14 —— 每桶挤 ~20 个细胞、9 桶扫 180 个
 //      候选却只有 ~6 个真邻居，这是碰撞成本的主因（实测 64→14 单项就有 2.5×）。
+namespace {
+// v0.55.0: 连接对查询用的开放寻址哈希（key = min*count+max+1，0 表示空槽）。
+// 连接数远小于细胞数平方，线性探测足够；构建 O(L)、查询 O(1)。
+struct LinkPairSet {
+	std::vector<uint64_t> slots;
+	uint64_t mask = 0;
+	int cells = 1;
+
+	void build(const PackedInt32Array &la, const PackedInt32Array &lb, int cell_count) {
+		cells = cell_count > 0 ? cell_count : 1;
+		const int link_count = la.size();
+		if (link_count <= 0) {
+			slots.clear();
+			mask = 0;
+			return;
+		}
+		size_t capacity = 8;
+		while (capacity < static_cast<size_t>(link_count) * 2 + 8) capacity <<= 1;
+		slots.assign(capacity, 0);
+		mask = static_cast<uint64_t>(capacity - 1);
+		for (int i = 0; i < link_count; ++i) {
+			int a = la[i];
+			int b = lb[i];
+			if (a < 0 || b < 0 || a == b) continue;
+			if (a > b) { const int t = a; a = b; b = t; }
+			const uint64_t key = static_cast<uint64_t>(a) * static_cast<uint64_t>(cells) +
+					static_cast<uint64_t>(b) + 1;
+			size_t slot = static_cast<size_t>(key * 0x9E3779B97F4A7C15ull) & mask;
+			while (slots[slot] != 0 && slots[slot] != key) slot = (slot + 1) & mask;
+			slots[slot] = key;
+		}
+	}
+
+	bool has(int a, int b) const {
+		if (slots.empty()) return false;
+		if (a > b) { const int t = a; a = b; b = t; }
+		const uint64_t key = static_cast<uint64_t>(a) * static_cast<uint64_t>(cells) +
+				static_cast<uint64_t>(b) + 1;
+		size_t slot = static_cast<size_t>(key * 0x9E3779B97F4A7C15ull) & mask;
+		while (slots[slot] != 0) {
+			if (slots[slot] == key) return true;
+			slot = (slot + 1) & mask;
+		}
+		return false;
+	}
+};
+} // namespace
+
 Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_in,
 		const PackedFloat32Array &pos_y_in, const PackedByteArray &alive,
 		const PackedFloat32Array &radius_scales,
 		const PackedFloat32Array &stiffnesses, double cell_radius,
-		double cell_size, double softness) {
+		double cell_size, double softness,
+		const PackedInt32Array &link_a, const PackedInt32Array &link_b) {
 	PackedFloat32Array pos_x = pos_x_in;
 	PackedFloat32Array pos_y = pos_y_in;
 	const int count = pos_x.size();
@@ -397,6 +446,8 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 		if (effective_cell_size < 1.0) effective_cell_size = 1.0;
 	}
 
+	LinkPairSet linked;
+	linked.build(link_a, link_b, count);
 	const GridBuckets grid = GridBuckets::build(pos_x, pos_y, alive, count, effective_cell_size);
 	int resolved = 0;
 	double max_penetration = 0.0;
@@ -408,6 +459,8 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 		grid.for_each_neighbor(cx, cy, [&](int32_t bv) {
 			const int b = static_cast<int>(bv);
 			if (b <= a) return;
+			// v0.55.0：已连接的细胞对不做接触排斥 —— 它们本来就该嵌在一起。
+			if (linked.has(a, b)) return;
 			const double dx = static_cast<double>(px[b]) - static_cast<double>(px[a]);
 			const double dy = static_cast<double>(py[b]) - static_cast<double>(py[a]);
 			const double scale_b = (b < scale_count) ? static_cast<double>(scale_ptr[b]) : 1.0;
@@ -449,14 +502,19 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		const PackedFloat32Array &pos_y, const PackedFloat32Array &prev_x,
 		const PackedFloat32Array &prev_y, const PackedByteArray &alive,
 		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
-		const PackedFloat32Array &rest_lengths,
-		const PackedByteArray &link_counts, double damping,
-		int constraint_iterations, double stiffness, double harden_gain,
-		double harden_ratio, double velocity_damping, double tear_ratio) {
+		const PackedFloat32Array &link_offsets, const PackedByteArray &link_counts,
+		const PackedFloat32Array &orientations,
+		const PackedFloat32Array &local_a, const PackedFloat32Array &local_b,
+		const PackedFloat32Array &radius_scales, double cell_radius,
+		double gap_ratio, double damping, int constraint_iterations,
+		double stiffness, double harden_gain, double harden_ratio,
+		double velocity_damping, double tear_ratio, double rotation_gain,
+		double rotation_max_step) {
 	PackedFloat32Array next_pos_x = pos_x;
 	PackedFloat32Array next_pos_y = pos_y;
 	PackedFloat32Array next_prev_x = prev_x;
 	PackedFloat32Array next_prev_y = prev_y;
+	PackedFloat32Array next_orientation = orientations;
 	const int count = alive.size();
 	for (int i = 0; i < count; ++i) {
 		if (alive[i] == 0) continue;
@@ -471,6 +529,19 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 	}
 	const int link_total = link_a.size();
 	const int link_count_size = link_counts.size();
+	const int scale_count = radius_scales.size();
+	const int offset_count = link_offsets.size();
+	const int local_count = local_a.size() < local_b.size() ? local_a.size() : local_b.size();
+	const double base_radius = cell_radius > 0.000001 ? cell_radius : 0.000001;
+	const double two_pi = 6.28318530717958647692;
+
+	// 逐连接的端点几何。写成一个 lambda，保证「位置迭代」与「撕裂判定」用完全相同的算式。
+	auto radius_of = [&](int cell) {
+		const double scale = (cell >= 0 && cell < scale_count)
+				? static_cast<double>(radius_scales[cell]) : 1.0;
+		return base_radius * scale;
+	};
+
 	for (int iteration = 0; iteration < constraint_iterations; ++iteration) {
 		for (int link_index = 0; link_index < link_total; ++link_index) {
 			const int a = link_a[link_index];
@@ -479,37 +550,75 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 					alive[a] == 0 || alive[b] == 0) {
 				continue;
 			}
-			const double dx = static_cast<double>(next_pos_x[b]) -
-					static_cast<double>(next_pos_x[a]);
-			const double dy = static_cast<double>(next_pos_y[b]) -
-					static_cast<double>(next_pos_y[a]);
+			if (link_index >= local_count) continue;
+			const double radius_a = radius_of(a);
+			const double radius_b = radius_of(b);
+			const double min_radius = radius_a < radius_b ? radius_a : radius_b;
+			const double gap = gap_ratio * min_radius;
+			const double offset = (link_index < offset_count)
+					? static_cast<double>(link_offsets[link_index]) : 0.0;
+			double arm_a = radius_a - gap + offset;
+			double arm_b = radius_b - gap + offset;
+			if (arm_a < 0.0) arm_a = 0.0;
+			if (arm_b < 0.0) arm_b = 0.0;
+			// 旋转约束（Cell Lab `d41 = cross(arm_a, arm_b)` 的角弹簧）：两臂必须**反平行**，
+			// 即 `dir_b == dir_a + π`。与端点是否重合无关 —— 折叠时两臂端点恰好重合，
+			// 按「指向对方端点」求误差会退化成无定义，折叠态因此没有恢复力。
+			{
+				const int rot_count_a = (a < link_count_size) ? static_cast<int>(link_counts[a]) : 1;
+				const int rot_count_b = (b < link_count_size) ? static_cast<int>(link_counts[b]) : 1;
+				const int rot_max = (rot_count_a > rot_count_b ? rot_count_a : rot_count_b) > 1
+						? (rot_count_a > rot_count_b ? rot_count_a : rot_count_b) : 1;
+				const double gain = rotation_gain / static_cast<double>(rot_max);
+				double err = (((static_cast<double>(next_orientation[b]) +
+						static_cast<double>(local_b[link_index])) -
+						static_cast<double>(next_orientation[a])) -
+						static_cast<double>(local_a[link_index])) - 3.14159265358979323846;
+				err = err - two_pi * std::floor((err + 3.14159265358979323846) / two_pi);
+				double step = err * 0.5 * gain;
+				if (step > rotation_max_step) step = rotation_max_step;
+				if (step < -rotation_max_step) step = -rotation_max_step;
+				double rot_a = static_cast<double>(next_orientation[a]) + step;
+				double rot_b = static_cast<double>(next_orientation[b]) - step;
+				rot_a = rot_a - two_pi * std::floor(rot_a / two_pi);
+				rot_b = rot_b - two_pi * std::floor(rot_b / two_pi);
+				next_orientation.set(a, static_cast<float>(rot_a));
+				next_orientation.set(b, static_cast<float>(rot_b));
+			}
+			const double dir_a = static_cast<double>(next_orientation[a]) +
+					static_cast<double>(local_a[link_index]);
+			const double dir_b = static_cast<double>(next_orientation[b]) +
+					static_cast<double>(local_b[link_index]);
+			const double ep_ax = static_cast<double>(next_pos_x[a]) + std::cos(dir_a) * arm_a;
+			const double ep_ay = static_cast<double>(next_pos_y[a]) + std::sin(dir_a) * arm_a;
+			const double ep_bx = static_cast<double>(next_pos_x[b]) + std::cos(dir_b) * arm_b;
+			const double ep_by = static_cast<double>(next_pos_y[b]) + std::sin(dir_b) * arm_b;
+			const double dx = ep_bx - ep_ax;
+			const double dy = ep_by - ep_ay;
 			const double distance = std::sqrt(dx * dx + dy * dy);
 			if (distance <= 0.000001) continue;
-			const double rest = static_cast<double>(rest_lengths[link_index]);
-			const double delta = distance - rest;
+			const double arm_sum = (arm_a + arm_b) > 0.000001 ? (arm_a + arm_b) : 0.000001;
 			// 非线性硬化：偏离越大越硬（Cell Lab d35 = 1 + 2Δ²/0.0036，特征长度约 3r）。
-			const double feature = harden_ratio * (rest > 0.000001 ? rest : 0.000001);
-			const double hard = 1.0 + harden_gain * (delta * delta) / (feature * feature);
+			const double feature = harden_ratio * arm_sum;
+			const double hard = 1.0 + harden_gain * (distance * distance) / (feature * feature);
 			// 连接数分摊：一个细胞连得越多，单条连接越软（Cell Lab d32 除以 max(linkCount)）。
 			const int count_a = (a < link_count_size) ? static_cast<int>(link_counts[a]) : 1;
 			const int count_b = (b < link_count_size) ? static_cast<int>(link_counts[b]) : 1;
-			const int max_count = (count_a > count_b ? count_a : count_b);
-			const double share = 1.0 / static_cast<double>(max_count > 1 ? max_count : 1);
-			double k = stiffness * hard * share;
+			const int max_count = (count_a > count_b ? count_a : count_b) > 1
+					? (count_a > count_b ? count_a : count_b) : 1;
+			double k = stiffness * hard / static_cast<double>(max_count);
 			if (k > 0.9) k = 0.9;
 			const double inverse = 1.0 / distance;
 			const double nx = dx * inverse;
 			const double ny = dy * inverse;
-			const double correction = delta * k * 0.5;
+			const double correction = distance * k * 0.5;
 			next_pos_x.set(a, static_cast<float>(static_cast<double>(next_pos_x[a]) + nx * correction));
 			next_pos_y.set(a, static_cast<float>(static_cast<double>(next_pos_y[a]) + ny * correction));
 			next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * correction));
 			next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * correction));
 		}
 	}
-	// 端点相对速度阻尼：`pos − prev` 是本 tick 速度，沿连接方向消减相对分量。
-	// v0.52.1：同时做过拉伸判定，超过静止长度 tear_ratio 倍的连接记入 break_links
-	// （升序），由调用方倒序 remove_link —— 内核不改连接数组本身。
+	// 端点相对速度阻尼 + 过拉伸撕裂。撕裂判据用**端点距**（Cell Lab `|epB-epA| > 2·max(r)`）。
 	PackedInt32Array break_links;
 	for (int link_index = 0; link_index < link_total; ++link_index) {
 		const int a = link_a[link_index];
@@ -518,17 +627,32 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 				alive[a] == 0 || alive[b] == 0) {
 			continue;
 		}
-		const double dx = static_cast<double>(next_pos_x[b]) -
-				static_cast<double>(next_pos_x[a]);
-		const double dy = static_cast<double>(next_pos_y[b]) -
-				static_cast<double>(next_pos_y[a]);
+		if (link_index >= local_count) continue;
+		const double radius_a = radius_of(a);
+		const double radius_b = radius_of(b);
+		const double min_radius = radius_a < radius_b ? radius_a : radius_b;
+		const double gap = gap_ratio * min_radius;
+		const double offset = (link_index < offset_count)
+				? static_cast<double>(link_offsets[link_index]) : 0.0;
+		double arm_a = radius_a - gap + offset;
+		double arm_b = radius_b - gap + offset;
+		if (arm_a < 0.0) arm_a = 0.0;
+		if (arm_b < 0.0) arm_b = 0.0;
+		const double dir_a = static_cast<double>(next_orientation[a]) +
+				static_cast<double>(local_a[link_index]);
+		const double dir_b = static_cast<double>(next_orientation[b]) +
+				static_cast<double>(local_b[link_index]);
+		const double dx = (static_cast<double>(next_pos_x[b]) + std::cos(dir_b) * arm_b) -
+				(static_cast<double>(next_pos_x[a]) + std::cos(dir_a) * arm_a);
+		const double dy = (static_cast<double>(next_pos_y[b]) + std::sin(dir_b) * arm_b) -
+				(static_cast<double>(next_pos_y[a]) + std::sin(dir_a) * arm_a);
 		const double distance = std::sqrt(dx * dx + dy * dy);
-		if (distance <= 0.000001) continue;
-		const double rest = static_cast<double>(rest_lengths[link_index]);
+		const double rest = arm_a + arm_b;
 		if (tear_ratio > 0.0 && rest > 0.000001 && distance > tear_ratio * rest) {
 			break_links.append(link_index);
 			continue;
 		}
+		if (distance <= 0.000001) continue;
 		const double inverse = 1.0 / distance;
 		const double nx = dx * inverse;
 		const double ny = dy * inverse;
@@ -549,6 +673,7 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 	result["pos_y"] = next_pos_y;
 	result["prev_x"] = next_prev_x;
 	result["prev_y"] = next_prev_y;
+	result["orientation"] = next_orientation;
 	result["break_links"] = break_links;
 	return result;
 }
@@ -654,9 +779,9 @@ void CellSpatial::_bind_methods() {
 			&CellSpatial::collect_inputs_grid);
 	ClassDB::bind_method(D_METHOD("resolve_collisions", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "iterations"),
 			&CellSpatial::resolve_collisions);
-	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness"),
+	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b"),
 			&CellSpatial::resolve_collisions_soft);
-	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "rest_lengths", "link_counts", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio"),
+	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step"),
 			&CellSpatial::step_verlet_and_links);
 	ClassDB::bind_method(D_METHOD("sample_fields_nearest", "field_flat", "positions", "resolution", "center", "radius"),
 			&CellSpatial::sample_fields_nearest);

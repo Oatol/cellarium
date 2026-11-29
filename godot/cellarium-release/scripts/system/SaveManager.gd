@@ -4,7 +4,7 @@ extends RefCounted
 ## 纯 RefCounted，无 class_name，调用方 preload。schema_version 只升不降。
 ## 不修改 GNP1 冻结格式；species_id / lineage_id 作为运行时元数据随基因组池一起保存。
 
-const SCHEMA_VERSION: int = 9
+const SCHEMA_VERSION: int = 10
 const SAVE_FORMAT: String = "cellarium.gsave.v1"
 const CELL_PHYSICS_SCRIPT: Script = preload("res://scripts/system/CellPhysics.gd")
 
@@ -33,11 +33,17 @@ const ENERGY_RADIUS_ARRAY_NAMES: Array[String] = ["cell_radius_baseline", "cell_
 ## v0.20.0：schema 1–6 的旧快照没有逐细胞分裂 tick，恢复时填 -2（未过宽限）。
 const DIVISION_TICK_ARRAY_NAMES: Array[String] = ["cell_division_tick"]
 
-## v0.29.0：schema 1–7 没有细胞朝向与连接方向；恢复时朝向填 0、连接方向按两端位置重算。
-const LINK_DIRECTION_ARRAY_NAMES: Array[String] = ["cell_orientation", "link_angle"]
+## v0.29.0：schema 1–7 没有细胞朝向；恢复时朝向填 0。
+## v0.55.0：连接改存两侧局部角（`link_local_a/b`），世界角不再持久化。
+const LINK_DIRECTION_ARRAY_NAMES: Array[String] = ["cell_orientation"]
+const LINK_LOCAL_ARRAY_NAMES: Array[String] = ["link_local_a", "link_local_b"]
 
 ## v0.52.1：schema 1–8 没有连接静止长度偏移；恢复时按旧 `link_rest_length` 反推（见 apply_snapshot）。
 const LINK_OFFSET_ARRAY_NAMES: Array[String] = ["link_offset"]
+
+## v0.55.0：死亡槽位复用栈（LIFO）。顺序影响后续分裂落在哪个 index，属于确定性状态，必须存档；
+## schema 1–9 的旧档没有该数组，恢复时按 `cell_alive == 0` 升序重建。
+const FREE_SLOT_ARRAY_NAMES: Array[String] = ["free_slots"]
 
 const ORGANISM_ARRAY_NAMES: Array[String] = [
 	"org_alive", "org_genome_id", "org_species_id", "org_parent_id",
@@ -78,7 +84,11 @@ static func capture(org_manager: Node, env_manager: Node, tick_core: Node) -> Di
 		snapshot["cells"][array_name] = _copy_array(cells.get(array_name))
 	for array_name in LINK_DIRECTION_ARRAY_NAMES:
 		snapshot["cells"][array_name] = _copy_array(cells.get(array_name))
+	for array_name in LINK_LOCAL_ARRAY_NAMES:
+		snapshot["cells"][array_name] = _copy_array(cells.get(array_name))
 	for array_name in LINK_OFFSET_ARRAY_NAMES:
+		snapshot["cells"][array_name] = _copy_array(cells.get(array_name))
+	for array_name in FREE_SLOT_ARRAY_NAMES:
 		snapshot["cells"][array_name] = _copy_array(cells.get(array_name))
 
 	var organisms: RefCounted = org_manager.get("organisms") as RefCounted
@@ -256,29 +266,46 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 		restored_orientation.resize(cell_count)
 		restored_orientation.fill(0.0)
 	cells.set("cell_orientation", restored_orientation)
-	var restored_link_angles: PackedFloat32Array = PackedFloat32Array()
-	if cell_data.has("link_angle"):
-		var raw_angles: Variant = _copy_array(cell_data["link_angle"])
-		if raw_angles is PackedFloat32Array:
-			restored_link_angles = raw_angles as PackedFloat32Array
-		elif raw_angles is Array:
-			for value in raw_angles as Array:
-				restored_link_angles.append(float(value))
+	# v0.55.0：连接改存两侧局部角。新档直接读；旧档（schema ≤ 9）只有 `link_angle`（世界角）
+	# 或连它都没有 —— 两种情况都按「恢复后的两端位置 + 朝向」反推局部角，读档后几何不突变。
+	var restored_local_a: PackedFloat32Array = PackedFloat32Array()
+	var restored_local_b: PackedFloat32Array = PackedFloat32Array()
+	if cell_data.has("link_local_a") and cell_data.has("link_local_b"):
+		var raw_local_a: Variant = _copy_array(cell_data["link_local_a"])
+		if raw_local_a is PackedFloat32Array:
+			restored_local_a = raw_local_a as PackedFloat32Array
+		var raw_local_b: Variant = _copy_array(cell_data["link_local_b"])
+		if raw_local_b is PackedFloat32Array:
+			restored_local_b = raw_local_b as PackedFloat32Array
 	else:
+		var legacy_angles: PackedFloat32Array = PackedFloat32Array()
+		if cell_data.has("link_angle"):
+			var raw_angles: Variant = _copy_array(cell_data["link_angle"])
+			if raw_angles is PackedFloat32Array:
+				legacy_angles = raw_angles as PackedFloat32Array
+			elif raw_angles is Array:
+				for value in raw_angles as Array:
+					legacy_angles.append(float(value))
 		var links_a: Variant = cell_data.get("link_cell_a", [])
 		var links_b: Variant = cell_data.get("link_cell_b", [])
-		var pos_x: Variant = cell_data.get("cell_pos_x", [])
-		var pos_y: Variant = cell_data.get("cell_pos_y", [])
+		var legacy_pos_x: Variant = cell_data.get("cell_pos_x", [])
+		var legacy_pos_y: Variant = cell_data.get("cell_pos_y", [])
 		for link_index in range(int(links_a.size())):
 			var a: int = int(links_a[link_index])
 			var b: int = int(links_b[link_index])
-			if a >= 0 and b >= 0 and a < int(pos_x.size()) and b < int(pos_x.size()):
-				var dx: float = float(pos_x[b]) - float(pos_x[a])
-				var dy: float = float(pos_y[b]) - float(pos_y[a])
-				restored_link_angles.append(atan2(dy, dx) if dx * dx + dy * dy > 0.0 else 0.0)
-			else:
-				restored_link_angles.append(0.0)
-	cells.set("link_angle", restored_link_angles)
+			var direction: float = 0.0
+			if link_index < legacy_angles.size():
+				direction = float(legacy_angles[link_index])
+			elif a >= 0 and b >= 0 and a < int(legacy_pos_x.size()) and b < int(legacy_pos_x.size()):
+				var dx: float = float(legacy_pos_x[b]) - float(legacy_pos_x[a])
+				var dy: float = float(legacy_pos_y[b]) - float(legacy_pos_y[a])
+				direction = atan2(dy, dx) if dx * dx + dy * dy > 0.0 else 0.0
+			var orientation_a: float = float(restored_orientation[a]) if a >= 0 and a < restored_orientation.size() else 0.0
+			var orientation_b: float = float(restored_orientation[b]) if b >= 0 and b < restored_orientation.size() else 0.0
+			restored_local_a.append(wrapf(direction - orientation_a, -PI, PI))
+			restored_local_b.append(wrapf(direction + PI - orientation_b, -PI, PI))
+	cells.set("link_local_a", restored_local_a)
+	cells.set("link_local_b", restored_local_b)
 
 	# v0.52.1：连接静止长度改为每 tick 由半径派生，持久量变成「超出 Cell Lab 静止基准的偏移」。
 	# 旧档没有 link_offset：用旧 link_rest_length 反推，保证读档后静止长度不突变。
@@ -310,6 +337,22 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 			var legacy_length: float = float(legacy_rest[link_index]) if link_index < legacy_rest.size() else base
 			restored_offsets.append(maxf(0.0, legacy_length - base))
 	cells.set("link_offset", restored_offsets)
+
+	# v0.55.0：空闲槽栈。旧档没有该数组 → 按存活标记升序重建（确定性顺序）。
+	var restored_free_slots: PackedInt32Array = PackedInt32Array()
+	if cell_data.has("free_slots"):
+		var raw_free: Variant = _copy_array(cell_data["free_slots"])
+		if raw_free is PackedInt32Array:
+			restored_free_slots = raw_free as PackedInt32Array
+		elif raw_free is Array:
+			for value in raw_free as Array:
+				restored_free_slots.append(int(value))
+	else:
+		var alive_flags: PackedByteArray = cells.get("cell_alive") as PackedByteArray
+		for slot_index in range(alive_flags.size()):
+			if alive_flags[slot_index] == 0:
+				restored_free_slots.append(slot_index)
+	cells.set("free_slots", restored_free_slots)
 
 	var organisms: RefCounted = org_manager.get("organisms") as RefCounted
 	var organism_data: Dictionary = snapshot.get("organisms", {}) as Dictionary

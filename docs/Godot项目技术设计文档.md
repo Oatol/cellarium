@@ -639,26 +639,51 @@ if (motherGene.makeAdhesin && 20 > cell.linkCount && 20 > cell2.linkCount) { 新
   编辑器控件与存档字段一并移除）。
 - 证据与逐项对照见 `analysis/Macro版分裂与黏附代码核对.md`。
 
-**已知未对齐（v0.53.0 记录，v0.54.0 评估可实现）**：Macro 版的连接对象存的是**两侧各自的局部角**
-（`AdhesinLink.c = d7 − 母朝向`、`.d = (π + d7) − 子朝向`）加长度与强度；本项目的
-`CellArray.link_angle` 只存一个世界角，且 `CellPhysics._solve_links()` 不读它 ——
-即连接是**纯距离弹簧，无方向约束**。这是「链条屈曲成团」与 Cell Lab「延续成一条线」之间
-剩下的结构性差异。
+**连接的两侧局部角（v0.55.0 已落地）**：Macro 版的连接对象存的是**两侧各自的局部角**
+（`AdhesinLink.c = d7 − 母朝向`、`.d = (π + d7) − 子朝向`）加长度与强度。v0.53 及之前本项目
+只存一个世界角 `link_angle`，且 `CellPhysics._solve_links()` 不读它 —— 连接是**纯距离弹簧、
+无方向约束**，这是「链条屈曲成团」与 Cell Lab「延续成一条线」之间剩下的结构性差异。v0.55.0 已按下列规格实现：
 
-**可实现性**（结论：可以，属于内核级改动，按一次独立版本做）：
+1. `CellArray` 用 `link_local_a` / `link_local_b` 取代 `link_angle`：`local_a = 建连方向(a→b) − a 的朝向`、
+   `local_b = 建连方向(b→a) − b 的朝向`，归一到 `(−π, π]`；`get_link_angle()` 由局部角派生。
+2. `_solve_links` / `step_verlet_and_links` 用**端点弹簧**：端点 =
+   `pos + (r − 0.4·min(r_a,r_b) + offset)·(cos(朝向 + 局部角), sin(...))`；
+   静止点 = 两端点重合，中心距平衡点自然落到 **1.2r**（细胞互相嵌入）。
+   `link_rest_length` 降级为派生缓存（`derive_link_rest_lengths` 每 tick 重算），持久量只有 `link_offset`。
+3. 原生内核签名 16 → **22 参**（多 `local_a` / `local_b` / `rotation_gain` / `rotation_max_step`，
+   回写 `orientation`）；`PhysicsStepParityProbe` 改为直接调用真实 `CellPhysics.step()` 作参考。
+4. `SCHEMA_VERSION` 9 → 10：新档存局部角 + `free_slots`；schema ≤ 9 的旧档用 `link_angle`
+   （或恢复出的位置）反推两侧局部角，读档不突变。
+5. `LINK_TEAR_RATIO` 的语义随之从「中心距倍数」变成「**端点距**倍数」，`SplitBandProbe` /
+   `DivisionKickProbe` 基线已重测（见 `CHANGELOG.md` v0.55.0 §3）。
 
-1. `CellArray` 把 `link_angle`（世界角）换成 `link_local_a` / `link_local_b` 两个局部角；
-   建连时 `local_a = atan2(dir) − cell_orientation[a]`、`local_b = atan2(−dir) − cell_orientation[b]`。
-2. `_solve_links` / `step_verlet_and_links` 改成「端点弹簧」：端点 =
-   `pos + (r − 0.4·min(r_a,r_b))·(cos(orientation + local), sin(...))`，
-   静止长度 = Cell Lab 的 `link.l`（端点距，约等于 0），中心距平衡点自然落到 `r_a + r_b − 0.8·min ≈ 1.2r`。
-3. 原生内核签名从 16 参扩到 19 参（多 `cell_orientation` + 两个局部角数组），
-   `PhysicsStepParityProbe` 同步重写。
-4. `SCHEMA_VERSION` 9 → 10（旧档 `link_angle` 反推：局部角 = 世界角 − 当时朝向，朝向未存档则填 0 并标记为 legacy）。
-5. state hash 会变（连接语义变了），`LINK_TEAR_RATIO` 与 `SplitBandProbe` 的伸长比基线都要重测。
+**角约束（PBD 近似，`LINK_ROTATION_GAIN = 0.10` / `LINK_ROTATION_MAX_STEP = 0.08`）**：
 
-**注意**：这会改变链条的平衡间距（2r → 1.2r），细胞会像 Cell Lab 那样**互相嵌入**，是观感上的大改，
-必须与 `SplitBandProbe`、`chain_glue_on` 的读数一起验收。
+> **两臂必须反平行：`dir_b == dir_a + π`。这一步与两端点是否重合无关。**
+
+Cell Lab 用真实力矩 `d41 = cross(arm_a, arm_b)`（细胞有转动惯量）；PBD 没有角动量，
+只能用小增益 + 单轮上限逼近。**不能写成「让各自的臂指向对方端点」** —— 折叠时两臂端点
+恰好重合、方向无定义，会退化成 `continue`，折叠态没有任何恢复力，零推力链条会自己弯掉
+（v0.55.0 实测 `chain_nobehavior` span_y 0→3.3、elongation 83→12）。反平行约束与端点
+位置无关，且必须在弹簧之前、不能被 `distance ≈ 0` 的早退跳过。
+
+**接触豁免**：`resolve_collisions_soft` 跳过**已连接**细胞对。静止中心距 1.2r 落在接触距 2r
+之内，不豁免的话弹簧与接触会互相顶。因此「不得重叠」这条断言只能约束**未连接**的细胞对
+（`SmokeTest` 的 `_min_unlinked_alive_distance`）。
+
+**容量不变式（v0.55.0，`tools/CellSlotReuseProbe.gd` 常驻闸门）**：
+
+> **容量约束的是「存活数」，不是「累计出生数」。`CellArray.size()` 只增不减，绝不能拿来判容量。**
+
+- `remove_cell()` 只把 `cell_alive[index]` 置 0，不做任何压缩，所以 `size()` 是**含死亡槽位的数组长度**。
+  v0.54 及之前用 `size() >= max_cell_capacity` 判容量，累计出生到 8000 后槽位永久耗尽 ——
+  即使大批细胞死亡也再也无法分裂（用户报告的「到 8000 左右就不分裂」）。
+- 修法：`free_slots` 后进先出栈 + `has_free_slot()`；`append_cell()` 优先复用栈顶，
+  复用前由 `_reset_cell_slot()` 把**每一个逐细胞数组**写回缺省值。
+- **新增逐细胞数组必须同时加进 `_reset_cell_slot()`**，漏一个就会让复用的槽位继承死者状态。
+- 槽位复用后 `child_index` 不再等于数组末尾：任何在分裂前取的整表快照（如 `energies`）
+  都必须在 `divide_cell` 之后重读，否则整表写回会把该索引上死者的值复活。
+- 容量打满时 ANALYSIS 面板显式显示「细胞 N / 容量 M · 已满，分裂暂停」，不是无声冻结。
 
 **渲染尺寸不变式（v0.54.0，`tools/CellExtentProbe.gd` 常驻闸门）**：
 

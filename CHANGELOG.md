@@ -6,6 +6,68 @@
 
 ---
 
+## v0.55.0 — 累计到 8000 再也不分裂 / 连接改存两侧局部角（2026-11-29）
+
+**类型**：容量缺陷修复 + 连接模型对齐 Cell Lab。**`SCHEMA_VERSION` 9 → 10**（旧档仍可读，见 §3）。`WorkerEngineProbe` 的 state hash 基线 `3092226584` **不变** —— 该探针场景是 512 个无连接细胞，本轮改动不进入它的哈希输入；**带连接场景的哈希会变**。
+
+### 1. 「细胞累计数到 8000 左右时，剩下的细胞无论如何都不会分裂」
+
+**根因**：`CellArray.append_cell` / `divide_cell` 的容量闸门是 `size() >= max_cell_capacity`，而 `size()` 是**含死亡槽位的数组长度，只增不减** —— `remove_cell()` 只把 `cell_alive[index]` 置 0，全工程没有任何压缩。所以容量语义实际是「累计出生上限」而不是「存活上限」：累计出生一旦到 8000，槽位永久耗尽，**即使之后大批死亡也再也无法分裂**。用户截图里「活体 7997 / 累计出生 2」正是这个墙（7997 存活只是因为死得少，不是容量还剩 3）。
+
+**修法**（对齐 Cell Lab `CellWorld` 的尾槽换删语义）：
+
+- `CellArray` 新增 `free_slots: PackedInt32Array`（后进先出栈）；`remove_cell()` 释放时入栈。
+- `append_cell()` 优先复用栈顶槽位，复用前调用新增的 `_reset_cell_slot()` 把**每一个逐细胞数组**写回 `append` 的缺省值（位置/prev/能量/存活/类型/所属个体/连接数/8 个表达权重/56×神经权重/6×行为输出/半径三个倍率/刚度/颜色/mode/mode_depth/端粒/分裂 tick/朝向）。
+- 新增 `has_free_slot()`，`divide_cell()` 的闸门从 `size() >= capacity` 换成 `not has_free_slot()` —— 复用栈非空时 `size()` 已顶到上限也允许分裂。
+- **新增逐细胞数组必须同时加进 `_reset_cell_slot()`**，漏一个就会让复用的槽位带着死者的状态复活。
+
+**连带修复**：`_apply_autonomous_lifecycle()` 分裂成功后从未记录出生统计（`statistics.record_birth` / `species_system.record_birth` 只在 `register_zygote` 调过），所以「累计出生」恒为 2，种群增长完全看不见。现在每次成功分裂各记一次。
+
+**连带修复（槽位复用的坑）**：`child_index` 复用后**不再等于数组末尾**，而 `_apply_autonomous_lifecycle()` 顶部取过一次 `energies` 快照；分裂后整表写回会把该索引上死者的能量复活。已在 `divide_cell` 之后重读 `energies = cells.get("cell_energy")`。
+
+**可见性**：ANALYSIS 面板在「累计出生」下面新增「细胞 N / 容量 M · 已满，分裂暂停」，容量打满时是显式状态而不是无声冻结。
+
+**闸门**：新增 `tools/CellSlotReuseProbe.gd`（32 项，已登记 manifest）—— 容量打满后 `append_cell` 必须失败且 `size()` 停在容量；释放 1、3 两个槽位后按 LIFO 先复用 3 再复用 1 且 `size()` 不增长；复用槽位的能量/类型/所属/位置/prev/连接数/mode/端粒/分裂 tick/朝向/半径倍率/颜色全部回到缺省；释放一个槽位后 `divide_cell` 必须成功（`child == 2`、`size()` 不变、子代能量 = 母代一半）。
+
+### 2. 连接改存**两侧各自局部角** + Cell Lab 端点弹簧
+
+旧实现只存一个世界角 `link_angle`，而 `_solve_links()` **根本不读它** —— 连接退化成纯距离弹簧、没有任何方向约束，这是「屈曲成团」剩下的结构性差异。
+
+**存储**（`CellArray`）：
+
+- `link_angle` 删除，换成 `link_local_a` / `link_local_b`：`local_a = 建连方向(a→b) − a 的朝向`、`local_b = 建连方向(b→a) − b 的朝向`，都归一到 `(−π, π]`。
+- `link_cells(a, b, offset, angle_world)`：第三参数从「静止长度」改成 Cell Lab `AdhesinLink.l` 的**长度偏移**，`link_rest_length` 降级为纯派生缓存（每 tick 由 `derive_link_rest_lengths` 重算，`_solve_links` 不读）。
+- `get_link_angle()` 改为由局部角派生；`set_link_endpoint()` 换端点后按新朝向重算两侧局部角。
+
+**求解**（`CellPhysics._solve_links` + 原生 `step_verlet_and_links`）：
+
+- 端点 = `中心 + 臂长 · dir(朝向 + 局部角)`，臂长 = `r − 0.4·min(r) + offset`（`LINK_GAP_RATIO`）；两端点重合即静止，静止中心距 **2r → 1.2r**，细胞像 Cell Lab 那样互相嵌入。
+- 弹簧沿**端点差**方向修正；撕裂判据改成端点距 `> LINK_TEAR_RATIO · (arm_a + arm_b)`（旧阈值 2.4 是按 2r 静止距标定的，语义已随之改变）。
+- 旋转约束 = Cell Lab `d41 = cross(arm_a, arm_b)` 角弹簧的 PBD 近似：**两臂必须反平行**（`dir_b == dir_a + π`），增益 `LINK_ROTATION_GAIN=0.10`、单轮上限 `LINK_ROTATION_MAX_STEP=0.08`（PBD 没有角动量，只能小步逼近）。
+- `resolve_collisions_soft` **跳过已连接细胞对**：静止距 1.2r 在接触距 2r 之内，否则弹簧和接触会互相顶。GDScript 与原生各自维护连接对集合（原生用开放寻址 `LinkPairSet`）。
+- 原生签名 16 → 22 参（`local_a` / `local_b` / `rotation_gain` / `rotation_max_step`），返回值新增 `orientation`。
+
+**踩过的坑（`SplitBandProbe` 抓出来的）**：旋转约束最初写成「让各自的臂指向对方端点」，而**折叠时两臂端点恰好重合**，方向无定义 → 直接 `continue`，折叠态没有任何恢复力，零推力链条会自己弯掉（`chain_nobehavior` span_y 从 0.0 变成 3.3、elongation 83→12）。改成反平行约束后恢复共线（span_y 0.0）。这条约束与端点是否重合无关，必须在弹簧之前、且不能被 `distance≈0` 的早退跳过。
+
+**存档**：`SCHEMA_VERSION` 9 → 10。新档直接存 `link_local_a/b` + `free_slots`；schema ≤ 9 的旧档用旧 `link_angle`（或恢复出的位置）反推两侧局部角、按 `cell_alive == 0` 升序重建空闲槽位，读档后不突变。
+
+### 3. 闸门
+
+- `CellSlotReuseProbe checks=32 failures=0`（新）
+- `PhysicsStepParityProbe checked=2501 failures=0` —— 重写成**直接调用真实 `CellPhysics.step()` 作参考**（不再手抄算式，抄写版会随实现漂移）；500 细胞 / 450 连接 / 随机局部角与偏移，位置、prev、朝向逐位一致，两侧撕裂连接数同为 116
+- `LinkDeriveProbe failures=0`（999 连接：原生 2µs / GDScript 291µs）
+- `SplitAxisProbe failures=0`；`DivisionAlignmentProbe FAILURES=0`
+- `SplitBandProbe checks=4 failures=0` —— `chain_nobehavior` 39.9×0.0、`chain_glue_on` elongation 40.24、`glue_on_d0` 63.4×41.0、`no_behavior_d0` 104.9×0.0（间距 4.99 ≈ 1.2r，该用例细胞半径约 4.16）
+- `DivisionKickProbe failures=0` —— `glue_on` peak 2.234 / settle 1.173，`glue_off` peak 5.235 / settle 5.192
+- `NativeParityProbe` / `BehaviorSignalParityProbe` / `CollectInputsGridParityProbe` / `LedgerBatchParityProbe` / `CellBatchOriginParityProbe` / `MetabolismHotspotsParityProbe` 全 `OK`
+- `SmokeTest SCRIPTS=105 FAILURES=0`（新增 `CellSlotReuseProbe` 登记；三处断言按新语义改写：「不得重叠」只约束**未连接**细胞对，弹簧一步收敛区间 8–13）
+- `WorkerEngineProbe hash=3092226584 ticks=30`（与 v0.54.0 基线一致）
+- `PreviewExtentProbe checks=20 failures=0`
+
+**已知未修（与本轮无关）**：`RenderCacheParityProbe FAIL batch vertices 128493 vs 82413`。该闸门最后一次记录通过是 v0.40.0；`CellPolygonBatchRenderer` 在 v0.50.0、`cell_render_cache.cpp` 在 v0.52.0 渲染统一重构时都改过，GDScript 兜底三角展开与 C++ `batch_*` 已经分叉。属于遗留视图路径，不影响 state hash，未在本轮处理。
+
+**未跑**：需要 Vulkan 窗口的 `CellExtentProbe` / `MembraneLayerProbe` / `ShaderMembraneProbe` / `CellParamsTextureProbe` —— 本轮没有改任何渲染代码。
+
 ## v0.54.0 — 细胞被 quad 裁成八边形 / 2000+ 细胞全白 / 分裂预览按官方版重画（2026-11-29）
 
 **类型**：渲染缺陷修复 + 视图语义对齐。**state hash 基线 `3092226584` 不变**（DLL 未改，本轮全是只读渲染与 UI 绘制）。

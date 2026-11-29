@@ -8,9 +8,9 @@ const COLLISION_ITERATIONS: int = 6
 ## 剩余由后续 tick 松弛（Cell Lab 手感：轻微重叠、不硬吸附）。
 const COLLISION_SOFTNESS: float = 1.0
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
-## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16) 沿连接方向」，
+## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
 ## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b)。这是**静止目标**，
-## 不是硬约束 —— 实际平衡距离由接触排斥决定。
+## 不是硬约束 —— 实际平衡距离由接触排斥决定（v0.55.0 起连接对之间跳过接触）。
 const LINK_GAP_RATIO: float = 0.4
 ## v0.52.1：连接从「刚性 PBD 投影」换成软弹簧。Cell Lab 的连接力是
 ## `f = Δ·d35·d36·d32 + 端点相对速度·d32`，其中 d35 让偏离越大越硬、d32 除以
@@ -23,6 +23,11 @@ const LINK_HARDEN_GAIN: float = 2.0
 const LINK_HARDEN_RATIO: float = 2.5
 ## 端点相对速度阻尼：沿连接方向消减的相对速度比例（Cell Lab `(d29−d27)·d32`）。
 const LINK_VELOCITY_DAMPING: float = 0.12
+## v0.55.0：连接对朝向的约束强度。Cell Lab 用真实力矩 `cell.j`（有转动惯量），
+## PBD 没有角动量，只能用小增益 + 单轮上限近似，否则「一根连接就把细胞朝向锁死」。
+## 每轮把「臂指向对方端点」的角度误差消掉 `gain / max(linkCount)`。
+const LINK_ROTATION_GAIN: float = 0.10
+const LINK_ROTATION_MAX_STEP: float = 0.08
 ## v0.52.1：过拉伸自动断连。Cell Lab 在「两侧端点距 > 2·max(r)」时删掉连接对
 ## （`CellWorld` 约 1242 行），换成中心距约为 3.2r；Alien 的 `maxBindingDistance`
 ## 默认 3.6（半径 1.0）也是同量级。
@@ -154,6 +159,18 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 		if effective_cell_size < 1.0:
 			effective_cell_size = 1.0
 	var soft: float = clampf(softness, 0.0, 1.0)
+	# v0.55.0：已连接的细胞对跳过接触排斥 —— 连接把静止中心距压到 1.2r，细胞本就该
+	# 互相嵌入（Cell Lab 用共享弦把重叠部分切出直边）。接触若继续把它们推到相切 2r，
+	# 连接会被永久拉长，两种约束互相打架。
+	var link_a: PackedInt32Array = cells.get("link_cell_a")
+	var link_b: PackedInt32Array = cells.get("link_cell_b")
+	var linked: Dictionary = {}
+	for link_index in range(link_a.size()):
+		var la: int = link_a[link_index]
+		var lb: int = link_b[link_index]
+		if la < 0 or lb < 0 or la >= count or lb >= count or la == lb:
+			continue
+		linked[mini(la, lb) * count + maxi(la, lb)] = true
 	# 固定网格（与 C++ GridBuckets 的桶内插入序一致：cell_index 升序）。
 	var buckets: Dictionary = {}
 	for i in range(count):
@@ -180,6 +197,8 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 				var bucket: PackedInt32Array = buckets[key]
 				for b in bucket:
 					if b <= a:
+						continue
+					if linked.has(a * count + b):
 						continue
 					var dx: float = pos_x[b] - pos_x[a]
 					var dy: float = pos_y[b] - pos_y[a]
@@ -208,7 +227,7 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 	cells.set("cell_pos_y", pos_y)
 	return resolved
 
-static func step(cells: RefCounted, dt: float) -> void:
+static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0) -> void:
 	if cells == null or dt <= 0.0:
 		return
 	var count: int = int(cells.call("size"))
@@ -232,7 +251,7 @@ static func step(cells: RefCounted, dt: float) -> void:
 	cells.set("cell_pos_y", pos_y)
 	cells.set("cell_prev_x", prev_x)
 	cells.set("cell_prev_y", prev_y)
-	_solve_links(cells, count)
+	_solve_links(cells, count, cell_radius)
 
 ## 复用已构建的空间哈希查询邻居（避免每细胞重建哈希的 O(n²)）；buckets 由 build_spatial_hash 生成。
 static func query_neighbors_cached(cells: RefCounted, cell_index: int, buckets: Dictionary) -> Array[int]:
@@ -460,11 +479,14 @@ static func derive_link_rest_lengths(cells: RefCounted, cell_radius: float) -> v
 		rest[link_index] = link_rest_base(radius_a, radius_b) + offsets[link_index]
 	cells.set("link_rest_length", rest)
 
-## v0.52.1：软弹簧连接求解（原生 `step_verlet_and_links` 的回退实现）。
-## 与旧实现的区别：不再每轮消除一半误差把连接变成不可伸长的杆，而是按
-## `stiffness × 硬化 × 连接数分摊` 只消除一部分，再对端点相对速度加阻尼。
-## 这样逐细胞推进速度差会被连接吸收成轻微伸缩，而不是被杆件转成压差 → 欧拉屈曲。
-static func _solve_links(cells: RefCounted, cell_count: int) -> void:
+## v0.55.0：连接求解改为 **Cell Lab 端点模型**（`CellWorld` 约 1198-1280 行）。
+## 连接不再约束「中心距」，而是约束**两侧端点重合**：
+##   端点 = 中心 + (r - gap*min(r_a,r_b) + offset) 沿 `朝向 + 局部角`
+## 两侧局部角在建连时按当时朝向写死（Cell Lab `Adink.c/.d`），于是细胞一转，端点跟着转 ——
+## 连接因此对**朝向**产生约束。旧实现只存世界角且求解器根本不读它，连接退化成纯距离弹簧，
+## 这就是「链条屈曲成团」的结构性根因。
+## 位置部分仍是软弹簧 PBD（`stiffness * 硬化 * 连接数分摊`），旋转部分用小增益近似。
+static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float = 7.0) -> void:
 	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
 	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
@@ -472,54 +494,93 @@ static func _solve_links(cells: RefCounted, cell_count: int) -> void:
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
-	var rest_lengths: PackedFloat32Array = cells.get("link_rest_length")
+	var offsets: PackedFloat32Array = cells.get("link_offset")
 	var link_counts: PackedByteArray = cells.get("cell_link_count")
+	var orientations: PackedFloat32Array = cells.get("cell_orientation")
+	var local_a: PackedFloat32Array = cells.get("link_local_a")
+	var local_b: PackedFloat32Array = cells.get("link_local_b")
+	var scales: PackedFloat32Array = cells.get("cell_radius_scale")
 	var count: int = link_a.size()
+	var base_radius: float = maxf(0.001, cell_radius)
+	var scale_count: int = scales.size()
 	for iteration in range(CONSTRAINT_ITERATIONS):
 		for link_index in range(count):
 			var a: int = link_a[link_index]
 			var b: int = link_b[link_index]
 			if a < 0 or b < 0 or a >= cell_count or b >= cell_count or alive[a] == 0 or alive[b] == 0:
 				continue
-			var dx: float = pos_x[b] - pos_x[a]
-			var dy: float = pos_y[b] - pos_y[a]
+			# 与原生一致：局部角缺失的连接整条跳过（正常路径下三者等长）。
+			if link_index >= local_a.size() or link_index >= local_b.size():
+				continue
+			var radius_a: float = base_radius * (float(scales[a]) if a < scale_count else 1.0)
+			var radius_b: float = base_radius * (float(scales[b]) if b < scale_count else 1.0)
+			var gap: float = LINK_GAP_RATIO * minf(radius_a, radius_b)
+			var offset: float = float(offsets[link_index]) if link_index < offsets.size() else 0.0
+			var arm_a: float = maxf(0.0, radius_a - gap + offset)
+			var arm_b: float = maxf(0.0, radius_b - gap + offset)
+			var count_a: int = int(link_counts[a]) if a < link_counts.size() else 1
+			var count_b: int = int(link_counts[b]) if b < link_counts.size() else 1
+			var max_count: int = maxi(1, maxi(count_a, count_b))
+			# 旋转约束（Cell Lab `d41 = cross(arm_a, arm_b)` 的角弹簧）：两臂必须**反平行**，
+			# 即 `dir_b == dir_a + π`。这一步与端点是否重合无关 —— 折叠时两臂端点恰好重合，
+			# 若按「指向对方端点」求误差就会退化成无定义，折叠态因此没有恢复力。
+			var err: float = wrapf(float(orientations[b]) + float(local_b[link_index]) \
+				- float(orientations[a]) - float(local_a[link_index]) - PI, -PI, PI)
+			var gain: float = LINK_ROTATION_GAIN / float(max_count)
+			var step: float = clampf(err * 0.5 * gain, -LINK_ROTATION_MAX_STEP, LINK_ROTATION_MAX_STEP)
+			orientations[a] = fposmod(float(orientations[a]) + step, TAU)
+			orientations[b] = fposmod(float(orientations[b]) - step, TAU)
+			var dir_a: float = float(orientations[a]) + float(local_a[link_index])
+			var dir_b: float = float(orientations[b]) + float(local_b[link_index])
+			var ep_ax: float = pos_x[a] + cos(dir_a) * arm_a
+			var ep_ay: float = pos_y[a] + sin(dir_a) * arm_a
+			var ep_bx: float = pos_x[b] + cos(dir_b) * arm_b
+			var ep_by: float = pos_y[b] + sin(dir_b) * arm_b
+			var dx: float = ep_bx - ep_ax
+			var dy: float = ep_by - ep_ay
 			var distance: float = sqrt(dx * dx + dy * dy)
 			if distance <= 0.000001:
 				continue
-			var rest: float = rest_lengths[link_index]
-			var delta: float = distance - rest
-			var feature: float = LINK_HARDEN_RATIO * maxf(rest, 0.000001)
-			var hard: float = 1.0 + LINK_HARDEN_GAIN * (delta * delta) / (feature * feature)
-			var count_a: int = int(link_counts[a]) if a < link_counts.size() else 1
-			var count_b: int = int(link_counts[b]) if b < link_counts.size() else 1
-			var share: float = 1.0 / float(maxi(1, maxi(count_a, count_b)))
-			var k: float = minf(LINK_STIFFNESS * hard * share, 0.9)
+			var arm_sum: float = maxf(arm_a + arm_b, 0.000001)
+			var feature: float = LINK_HARDEN_RATIO * arm_sum
+			var hard: float = 1.0 + LINK_HARDEN_GAIN * (distance * distance) / (feature * feature)
+			var k: float = minf(LINK_STIFFNESS * hard / float(max_count), 0.9)
 			var inverse: float = 1.0 / distance
 			var nx: float = dx * inverse
 			var ny: float = dy * inverse
-			var correction: float = delta * k * 0.5
+			var correction: float = distance * k * 0.5
 			pos_x[a] += nx * correction
 			pos_y[a] += ny * correction
 			pos_x[b] -= nx * correction
 			pos_y[b] -= ny * correction
-	# 端点相对速度阻尼：Verlet 的 `pos − prev` 就是本 tick 速度，沿连接方向消减相对分量。
-	# 质心不变（两端等量反向），与 Cell Lab 力模型里 `(d29 − d27) · d32` 同向同效。
-	# v0.52.1：同时做过拉伸判定 —— 中心距超过静止长度 `LINK_TEAR_RATIO` 倍的连接直接断开
-	# （Cell Lab 的等价阈值是端点距 > 2·max(r)，约 2.7 倍静止长度）。
+	# 端点相对速度阻尼：Verlet 的 `pos - prev` 就是本 tick 速度，沿连接方向消减相对分量。
+	# 质心不变（两端等量反向），与 Cell Lab 力模型里 `(d29 - d27) * d32` 同向同效。
+	# v0.55.0：撕裂判据改成 Cell Lab 的**端点距**（等价于 `|epB - epA| > 2*max(r)`）：
+	# 端点距超过静止长度（= 两臂之和）的 `LINK_TEAR_RATIO` 倍即断开。
 	var broken: PackedInt32Array = PackedInt32Array()
 	for link_index in range(count):
 		var a: int = link_a[link_index]
 		var b: int = link_b[link_index]
 		if a < 0 or b < 0 or a >= cell_count or b >= cell_count or alive[a] == 0 or alive[b] == 0:
 			continue
-		var dx: float = pos_x[b] - pos_x[a]
-		var dy: float = pos_y[b] - pos_y[a]
-		var distance: float = sqrt(dx * dx + dy * dy)
-		if distance <= 0.000001:
+		if link_index >= local_a.size() or link_index >= local_b.size():
 			continue
-		var rest: float = rest_lengths[link_index]
+		var radius_a: float = base_radius * (float(scales[a]) if a < scale_count else 1.0)
+		var radius_b: float = base_radius * (float(scales[b]) if b < scale_count else 1.0)
+		var gap: float = LINK_GAP_RATIO * minf(radius_a, radius_b)
+		var offset: float = float(offsets[link_index]) if link_index < offsets.size() else 0.0
+		var arm_a: float = maxf(0.0, radius_a - gap + offset)
+		var arm_b: float = maxf(0.0, radius_b - gap + offset)
+		var dir_a: float = float(orientations[a]) + float(local_a[link_index])
+		var dir_b: float = float(orientations[b]) + float(local_b[link_index])
+		var dx: float = (pos_x[b] + cos(dir_b) * arm_b) - (pos_x[a] + cos(dir_a) * arm_a)
+		var dy: float = (pos_y[b] + sin(dir_b) * arm_b) - (pos_y[a] + sin(dir_a) * arm_a)
+		var distance: float = sqrt(dx * dx + dy * dy)
+		var rest: float = arm_a + arm_b
 		if LINK_TEAR_RATIO > 0.0 and rest > 0.000001 and distance > LINK_TEAR_RATIO * rest:
 			broken.append(link_index)
+			continue
+		if distance <= 0.000001:
 			continue
 		var inverse: float = 1.0 / distance
 		var nx: float = dx * inverse
@@ -533,6 +594,7 @@ static func _solve_links(cells: RefCounted, cell_count: int) -> void:
 		pos_y[b] -= ny * along
 	cells.set("cell_pos_x", pos_x)
 	cells.set("cell_pos_y", pos_y)
+	cells.set("cell_orientation", orientations)
 	# 倒序删除，避免每次 remove_at 后索引位移。
 	for i in range(broken.size() - 1, -1, -1):
 		cells.call("remove_link", broken[i])
