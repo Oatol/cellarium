@@ -4,6 +4,50 @@
 
 ---
 
+## v0.70.0 — 中心卡住二次修复 + 权重数值输入框（2026-11-30）
+
+**类型**：BUG 修复 + UI 增强。改原生 `cell_spatial.cpp` / `CellPhysics.gd` / `DevEditorPanel`。
+
+### v0.68.0 的修复不彻底
+
+v0.68.0 加了位移上限，但**对溢出速度无效**：
+
+```cpp
+const double shrink = max_step / std::sqrt(speed_squared);   // speed_squared = inf → shrink = 0
+vx *= shrink;                                                // inf × 0 = NaN
+```
+
+速度是 `inf` 时 `inf > max_step²` 为真、进入 clamp 分支，但 `inf × 0` 得到 **NaN**，
+位置随即也是 NaN，皿壁投影只能把细胞复位 —— 3000 细胞时中心仍会堆住。
+
+### 改法
+
+1. **冲量上限**（源头）：`magnitude = min(raw, cell_radius × 2)`，`d50/s` 再发散也推不出一个半径以上。
+2. **NaN/inf 兜底**：钳制前先 `isfinite` 检查，非有限直接清零（原生与 GDScript 同步）。
+3. **复位位置分散**：`project_to_dish` 把非有限的细胞放到**半半径处的确定性方向**
+   （`cell_index × 黄金角`），而不是正中心 —— 复位到中心会让它们继续叠在一起。
+   用 `cell_index` 派生角度，不引入 RNG，hash 可复现。
+
+### 验证（`NumericHealthProbe` 已扩到真实规模）
+
+3000 细胞 / 皿半径 300 / 240 tick：`non_finite=0 pinned=0 stuck=0 max_radius=292`。
+
+判据也改了：**只统计中心区（< 0.25R）内连续 30 tick 不动的细胞**。皿内其他位置的静止
+多半是密度过高互相锁住，属于密度问题，不是这个 bug；贴墙静止是正常物理。
+
+### 权重数值输入框
+
+每个权重行在滑块右侧加一个 `SpinBox`（−1.5..1.5，step 0.01），与滑块**双向同步**
+（`set_value_no_signal` 打断回环）。可以直接键入精确值，不用拖滑块。
+
+### 闸门
+
+`NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、`ContactBounceProbe 9/0`、
+`SpinRollProbe 3/0`、`LinkContactProbe 4/0`、`NumericHealthProbe 4/0`、
+`SmokeTest SCRIPTS=115 FAILURES=0`。
+
+---
+
 ## v0.69.0 — 神经权重编辑器改成可视化图（2026-11-30）
 
 **类型**：编辑器 UI。新增 `scripts/ui/NeuralGraphView.gd`，改 `DevEditorPanel`。

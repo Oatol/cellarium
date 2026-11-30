@@ -77,6 +77,8 @@ var _neural_rows: VBoxContainer = null
 var _neural_hint: Label = null
 var _neural_sliders: Array[HSlider] = []
 var _neural_value_labels: Array[Label] = []
+## v0.70.0：每个权重旁边加数值输入框，与滑块双向同步。
+var _neural_spins: Array[SpinBox] = []
 var _neural_column: int = 1
 var _neural_index: int = 0
 var _timeline_rows: HBoxContainer = null
@@ -414,6 +416,7 @@ func _rebuild_neural_rows() -> void:
 		child.queue_free()
 	_neural_sliders.clear()
 	_neural_value_labels.clear()
+	_neural_spins.clear()
 	var is_hidden: bool = _neural_column == 1
 	var count: int = NEURAL_INPUT_COUNT if is_hidden else NEURAL_HIDDEN_COUNT
 	if _neural_hint != null:
@@ -436,20 +439,34 @@ func _rebuild_neural_rows() -> void:
 		slider.min_value = -1.5
 		slider.max_value = 1.5
 		slider.step = 0.01
-		slider.custom_minimum_size = Vector2(150, 0)
-		slider.value_changed.connect(_on_neural_weight_changed.bind(k))
-		var value_label: Label = Label.new()
-		value_label.custom_minimum_size = Vector2(44, 0)
-		value_label.add_theme_font_size_override("font_size", 10)
+		slider.custom_minimum_size = Vector2(120, 0)
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.value_changed.connect(_on_neural_slider_changed.bind(k))
+		var spin: SpinBox = SpinBox.new()
+		spin.min_value = -1.5
+		spin.max_value = 1.5
+		spin.step = 0.01
+		spin.allow_greater = false
+		spin.allow_lesser = false
+		spin.custom_minimum_size = Vector2(76, 0)
+		spin.value_changed.connect(_on_neural_spin_changed.bind(k))
 		row.add_child(label)
 		row.add_child(slider)
-		row.add_child(value_label)
+		row.add_child(spin)
 		_neural_rows.add_child(row)
 		_neural_sliders.append(slider)
-		_neural_value_labels.append(value_label)
+		_neural_spins.append(spin)
 	_refresh_neural_rows()
 
-func _on_neural_weight_changed(value: float, offset: int) -> void:
+func _on_neural_slider_changed(value: float, offset: int) -> void:
+	_apply_neural_weight(value, offset, true)
+
+func _on_neural_spin_changed(value: float, offset: int) -> void:
+	_apply_neural_weight(value, offset, false)
+
+## v0.70.0：滑块与输入框双向同步。用 `set_value_no_signal` 打断回环，
+## 否则两边互相触发会无限递归。
+func _apply_neural_weight(value: float, offset: int, from_slider: bool) -> void:
 	if draft == null:
 		return
 	var weights: PackedFloat32Array = draft.get("neural_weights")
@@ -458,6 +475,12 @@ func _on_neural_weight_changed(value: float, offset: int) -> void:
 		weights.fill(0.0)
 	weights[_neural_weight_index(offset)] = value
 	draft.set("neural_weights", weights)
+	if from_slider:
+		if offset < _neural_spins.size():
+			_neural_spins[offset].set_value_no_signal(value)
+	else:
+		if offset < _neural_sliders.size():
+			_neural_sliders[offset].set_value_no_signal(value)
 	if offset < _neural_value_labels.size():
 		_neural_value_labels[offset].text = "%.2f" % value
 	if _neural_graph != null:
@@ -476,6 +499,8 @@ func _refresh_neural_rows() -> void:
 		var index: int = _neural_weight_index(offset)
 		var value: float = float(weights[index]) if index < weights.size() else 0.0
 		_neural_sliders[offset].set_value_no_signal(value)
+		if offset < _neural_spins.size():
+			_neural_spins[offset].set_value_no_signal(value)
 		if offset < _neural_value_labels.size():
 			_neural_value_labels[offset].text = "%.2f" % value
 

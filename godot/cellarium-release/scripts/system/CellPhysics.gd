@@ -100,10 +100,15 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 		# 下面的 `<= r²` 判据为 false 进入分支，而 `normalized()` 对 inf/NaN 会退化成 (0,0)，
 		# 于是 `boundary = center` —— 细胞被钳在**正中心**，且速度仍爆炸，邻居被它吸住。
 		if not is_finite(length_squared):
-			pos_x[cell_index] = center.x
-			pos_y[cell_index] = center.y
-			prev_x[cell_index] = center.x
-			prev_y[cell_index] = center.y
+			# v0.70.0：复位到**半半径处的确定性方向**，而不是正中心 ——
+			# 复位到中心会让所有出问题的细胞叠在一起，密集区恰好在中点时依旧「卡住」。
+			# 用 cell_index 的黄金角保证确定性（不引入 RNG，hash 可复现）。
+			var reset_angle: float = float(cell_index) * 2.399963229728653
+			var reset_distance: float = effective_radius * 0.5
+			pos_x[cell_index] = center.x + cos(reset_angle) * reset_distance
+			pos_y[cell_index] = center.y + sin(reset_angle) * reset_distance
+			prev_x[cell_index] = pos_x[cell_index]
+			prev_y[cell_index] = pos_y[cell_index]
 			if use_vel:
 				vel_x[cell_index] = 0.0
 				vel_y[cell_index] = 0.0
@@ -301,7 +306,10 @@ static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 						k1 = clampf(float(stiffnesses[a]), 0.25, 2.0)
 					if b < stiffnesses.size():
 						k2 = clampf(float(stiffnesses[b]), 0.25, 2.0)
-					var magnitude: float = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * dt
+					# v0.70.0：单对冲量上限，防 `d50/s` 在深重叠时发散。
+					var raw_magnitude: float = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * dt
+					var impulse_cap: float = cell_radius * 2.0 if cell_radius > 0.0 else 1.0
+					var magnitude: float = minf(raw_magnitude, impulse_cap)
 					var nx: float = dx / s
 					var ny: float = dy / s
 					var mass_b: float = scale_b * scale_b
@@ -457,7 +465,11 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 			vy += impulse_y[i]
 		vx *= DAMPING
 		vy *= DAMPING
-		# v0.68.0：位移上限。深重叠时冲量可能把速度推到几十个半径/tick，位置随即溢出。
+		# v0.70.0：先挡 NaN/inf 再钳制 —— `inf * 0 = NaN`，对溢出速度做 `vx *= shrink`
+		# 会把速度变成 NaN，位置随后也是 NaN，皿壁投影只能把细胞复位到中心。
+		if not is_finite(vx) or not is_finite(vy):
+			vx = 0.0
+			vy = 0.0
 		var max_step: float = maxf(cell_radius * MAX_STEP_RADIUS_RATIO, 1e-6)
 		var speed_squared: float = vx * vx + vy * vy
 		if speed_squared > max_step * max_step:

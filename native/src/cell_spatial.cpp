@@ -619,7 +619,11 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 			if (a < stiff_count) k1 = clampd(static_cast<double>(stiff_ptr[a]), 0.25, 2.0);
 			if (b < stiff_count) k2 = clampd(static_cast<double>(stiff_ptr[b]), 0.25, 2.0);
 			// 力 → 每 tick 的速度增量（除以质量），调用方直接加进速度。
-			const double magnitude = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * step_dt;
+			// v0.70.0：单对冲量上限。`d50/s` 在深重叠时发散（分裂出生距 0.2r），
+			// 不加钳制会把速度推到几十个半径/tick，位置随即溢出成 inf。
+			const double raw_magnitude = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * step_dt;
+			const double impulse_cap = cell_radius * 2.0 > 0.0 ? cell_radius * 2.0 : 1.0;
+			const double magnitude = raw_magnitude < impulse_cap ? raw_magnitude : impulse_cap;
 			const double nx = dx / s;
 			const double ny = dy / s;
 			const double mass_b = scale_b * scale_b;
@@ -713,6 +717,13 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		// v0.68.0：单 tick 位移上限 = 一个细胞半径。深重叠时 `d50/s` 发散会把速度推到
 		// 几十个半径/tick，位置溢出成 inf，随后被皿壁投影钳到中心（「吸住邻居」的 bug）。
 		{
+			// v0.70.0：先挡 NaN/inf 再钳制。`inf * 0 = NaN` —— 直接对溢出速度做 `vx *= shrink`
+			// （shrink = max/inf = 0）会把速度变成 NaN，位置随后也是 NaN，
+			// 皿壁投影只能把细胞复位到中心，于是「卡在正中心」。
+			if (!std::isfinite(vx) || !std::isfinite(vy)) {
+				vx = 0.0;
+				vy = 0.0;
+			}
 			const double max_step = cell_radius > 0.0 ? cell_radius : 1.0;
 			const double speed_squared = vx * vx + vy * vy;
 			if (speed_squared > max_step * max_step) {
