@@ -323,6 +323,21 @@ func get_live_inspection() -> Dictionary:
 	base["energy"] = float(cells.get("cell_energy")[index])
 	base["cell_type"] = int(cells.get("cell_type")[index])
 	base["position"] = cells.call("get_position", index)
+	# v0.72.0：诊断加显式速度与「距皿心距离」。速度是 v0.64 起的 `cell_vel`，
+	# 旧档缺该数组时退回 `pos − prev`（与物理步同一口径）。
+	var vel_x_values: PackedFloat32Array = cells.get("cell_vel_x")
+	var vel_y_values: PackedFloat32Array = cells.get("cell_vel_y")
+	var velocity: Vector2 = Vector2.ZERO
+	if index < vel_x_values.size() and index < vel_y_values.size():
+		velocity = Vector2(vel_x_values[index], vel_y_values[index])
+	else:
+		var pos_now: Vector2 = cells.call("get_position", index) as Vector2
+		var prev_x_values: PackedFloat32Array = cells.get("cell_prev_x")
+		var prev_y_values: PackedFloat32Array = cells.get("cell_prev_y")
+		if index < prev_x_values.size() and index < prev_y_values.size():
+			velocity = pos_now - Vector2(prev_x_values[index], prev_y_values[index])
+	base["velocity"] = velocity
+	base["distance_from_center"] = (base["position"] as Vector2).distance_to(dish_center)
 	base["radius"] = cell_radius
 	base["links"] = int(cells.get("cell_link_count")[index])
 	# v0.71.0：诊断「为什么没有连接」—— 黏附开关与连接上限直接决定建连是否发生。

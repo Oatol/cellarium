@@ -175,6 +175,7 @@ func _refresh_inspection() -> void:
 	var type_id: int = int(info.get("cell_type", 0))
 	var type_label: String = str(VISUALS.call("label", type_id))
 	var position: Vector2 = info.get("position", Vector2.ZERO)
+	var velocity: Vector2 = info.get("velocity", Vector2.ZERO)
 	var field_values: PackedFloat32Array = info.get("field", PackedFloat32Array())
 	var channel_names: Array[String] = ["营养", "温度", "氧气", "光照", "信号"]
 	var field_lines: Array[String] = []
@@ -185,7 +186,9 @@ func _refresh_inspection() -> void:
 		"类型 %d %s · 半径 %.2f · 连接 %d" % [type_id, type_label, float(info.get("radius", 0.0)), int(info.get("links", 0))],
 		"黏附 %s · 连接上限 %d" % ["开" if bool(info.get("make_glue", false)) else "关", int(info.get("link_limit", 0))],
 		"能量 %.4f · 健康 %.4f · 年龄 %d tick" % [float(info.get("energy", 0.0)), float(info.get("health", 0.0)), int(info.get("age", 0))],
-		"物种 #%d · 位置 (%.2f, %.2f)" % [int(info.get("species_id", -1)), position.x, position.y],
+		"物种 #%d · 位置 (%.3f, %.3f) · 距皿心 %.2f" % [int(info.get("species_id", -1)), position.x, position.y,
+			float(info.get("distance_from_center", 0.0))],
+		"速度 (%.5f, %.5f) · 速率 %.5f" % [velocity.x, velocity.y, velocity.length()],
 		"场采样："
 	]
 	lines.insert(3, "能量流(tick %d)：产能 +%.6f · 自身耗能 -%.6f" % [
