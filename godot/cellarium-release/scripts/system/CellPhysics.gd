@@ -2,7 +2,7 @@ extends RefCounted
 ## Fixed-step cell integration and elastic-link constraints.
 
 const DAMPING: float = 0.98
-const CONSTRAINT_ITERATIONS: int = 4
+const CONSTRAINT_ITERATIONS: int = 2
 const COLLISION_ITERATIONS: int = 6
 ## v0.47.0：单轮软弹力碰撞每对推开的穿透比例。1.0 = 每 tick 消除一半穿透，
 ## 剩余由后续 tick 松弛（Cell Lab 手感：轻微重叠、不硬吸附）。
@@ -43,11 +43,11 @@ const LINK_LENGTH_RATIO: float = 0.15
 ## 每轮只消除 `stiffness × hard × share` 比例的误差，而不是像旧实现那样每轮消除一半。
 ## `hard = 1 + gain·Δ²/(harden_ratio·rest)²` 对应 Cell Lab `d35 = 1 + 2Δ²/0.0036`，
 ## 其特征长度 0.06 约为 3 倍细胞半径。
-const LINK_STIFFNESS: float = 0.90
+const LINK_STIFFNESS: float = 0.55
 const LINK_HARDEN_GAIN: float = 2.0
 const LINK_HARDEN_RATIO: float = 2.5
 ## 端点相对速度阻尼：沿连接方向消减的相对速度比例（Cell Lab `(d29−d27)·d32`）。
-const LINK_VELOCITY_DAMPING: float = 0.12
+const LINK_VELOCITY_DAMPING: float = 1.0
 ## v0.55.0：连接对朝向的约束强度。Cell Lab 用真实力矩 `cell.j`（有转动惯量），
 ## PBD 没有角动量，只能用小增益 + 单轮上限近似，否则「一根连接就把细胞朝向锁死」。
 ## 每轮把「臂指向对方端点」的角度误差消掉 `gain / max(linkCount)`。
@@ -455,7 +455,7 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 				orientations[i] = wrapped
 		cells.set("cell_spin", spins)
 		cells.set("cell_orientation", orientations)
-	_solve_links(cells, count, cell_radius)
+	_solve_links(cells, count, cell_radius, use_velocity)
 
 ## 复用已构建的空间哈希查询邻居（避免每细胞重建哈希的 O(n²)）；buckets 由 build_spatial_hash 生成。
 static func query_neighbors_cached(cells: RefCounted, cell_index: int, buckets: Dictionary) -> Array[int]:
@@ -693,7 +693,8 @@ static func derive_link_rest_lengths(cells: RefCounted, cell_radius: float) -> v
 ## 出现了退化分支 —— 两臂朝外、两细胞中心重合时「端点距 = arm_a + arm_b」同样成立，弹簧判定
 ## 已到静止距，细胞却叠在同一个点上。中心距只有唯一解。朝向约束仍由反平行项负责。
 ## 位置部分是软弹簧 PBD（`stiffness * 硬化 * 连接数分摊`），旋转部分用小增益近似。
-static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float = 7.0) -> void:
+static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float = 7.0,
+		use_velocity: bool = false) -> void:
 	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
 	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
@@ -706,6 +707,12 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	var local_a: PackedFloat32Array = cells.get("link_local_a")
 	var local_b: PackedFloat32Array = cells.get("link_local_b")
+	# v0.65.0：连接阻尼作用在速度还是位置上，由**调用方**决定 ——
+	# 不能从 `cells` 里有没有 `cell_vel_x` 推断：`PhysicsStepParityProbe` 构造的 CellArray
+	# 带该数组但走的是旧路径，推断会让两条路径分叉（实测 495/2501 失败）。
+	var vel_x: PackedFloat32Array = cells.get("cell_vel_x")
+	var vel_y: PackedFloat32Array = cells.get("cell_vel_y")
+	use_velocity = use_velocity and vel_x.size() >= cell_count and vel_y.size() >= cell_count
 	var scales: PackedFloat32Array = cells.get("cell_radius_scale")
 	var count: int = link_a.size()
 	var base_radius: float = maxf(0.001, cell_radius)
@@ -793,16 +800,31 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 		var inverse: float = 1.0 / distance
 		var nx: float = dx * inverse
 		var ny: float = dy * inverse
-		var rel_vx: float = (pos_x[b] - prev_x[b]) - (pos_x[a] - prev_x[a])
-		var rel_vy: float = (pos_y[b] - prev_y[b]) - (pos_y[a] - prev_y[a])
-		var along: float = (rel_vx * nx + rel_vy * ny) * LINK_VELOCITY_DAMPING * 0.5
-		pos_x[a] += nx * along
-		pos_y[a] += ny * along
-		pos_x[b] -= nx * along
-		pos_y[b] -= ny * along
+		if use_velocity:
+			# v0.65.0：按**速度**消相对速度。旧实现调位置，速度还在 → 下一 tick 继续推离，
+			# 连接稳态因此比静息距大 15%。
+			var rel_vx: float = float(vel_x[b]) - float(vel_x[a])
+			var rel_vy: float = float(vel_y[b]) - float(vel_y[a])
+			var along: float = (rel_vx * nx + rel_vy * ny) * LINK_VELOCITY_DAMPING * 0.5
+			vel_x[a] = float(vel_x[a]) + nx * along
+			vel_y[a] = float(vel_y[a]) + ny * along
+			vel_x[b] = float(vel_x[b]) - nx * along
+			vel_y[b] = float(vel_y[b]) - ny * along
+		else:
+			# 位置版保留 v0.52 的 0.12（旧路径的 rel_v 是整段位移，1.0 会过冲）。
+			var rel_vx: float = (pos_x[b] - prev_x[b]) - (pos_x[a] - prev_x[a])
+			var rel_vy: float = (pos_y[b] - prev_y[b]) - (pos_y[a] - prev_y[a])
+			var along: float = (rel_vx * nx + rel_vy * ny) * 0.12 * 0.5
+			pos_x[a] += nx * along
+			pos_y[a] += ny * along
+			pos_x[b] -= nx * along
+			pos_y[b] -= ny * along
 	cells.set("cell_pos_x", pos_x)
 	cells.set("cell_pos_y", pos_y)
 	cells.set("cell_orientation", orientations)
+	if use_velocity:
+		cells.set("cell_vel_x", vel_x)
+		cells.set("cell_vel_y", vel_y)
 	# 倒序删除，避免每次 remove_at 后索引位移。
 	for i in range(broken.size() - 1, -1, -1):
 		cells.call("remove_link", broken[i])

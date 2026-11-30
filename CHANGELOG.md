@@ -4,6 +4,60 @@
 
 ---
 
+## v0.65.0 — 连接阻尼改到速度级，约束参数回归（2026-11-30）
+
+**类型**：物理修正。改原生 `cell_spatial.cpp` 与 `CellPhysics.gd` 的连接阻尼分支。
+**改 state hash**，`SCHEMA_VERSION` 保持 10，`GNP1` 不动。
+
+### 根因
+
+v0.52.1 的连接阻尼调的是**位置**：
+
+```cpp
+along = (rel_v · n) * velocity_damping * 0.5;
+pos_a += n * along;   // 位置被拉回
+pos_b -= n * along;   // 但速度还在 → 下一 tick 继续推离
+```
+
+v0.64.0 换成显式速度后，这条的 `rel_v` 口径也变了，稳态比静息距大 15%
+（`DivisionKickProbe settle=0.992`，静息 0.75）。
+
+### 改法
+
+1. **速度版阻尼**（`use_velocity` 分支）：`rel_v` 取 `cell_vel`，直接消掉沿连接方向的
+   相对速度 `vel_a += n·along; vel_b -= n·along`。`LINK_VELOCITY_DAMPING = 1.0` 即完全消掉，
+   等价 Cell Lab 的速度级冲量。
+2. **位置版保留 0.12 并硬编码**：旧路径的 `rel_v` 是「整段位移」，1.0 会直接过冲
+   （`SmokeTest` 实测 rest=10.5 被推到 30）。
+3. **约束参数回归**：`CONSTRAINT_ITERATIONS 4 → 2`、`LINK_STIFFNESS 0.90 → 0.55`
+   （v0.64.0 是为了补偿缺失的速度阻尼才临时提高的）。
+
+### 效果
+
+| 指标 | v0.64.0 | v0.65.0 |
+| --- | --- | --- |
+| 分裂后连接稳态 | 0.992（静息 0.75 的 1.32×） | **0.800（1.07×）** |
+| 连接对压扁 below 0.70 | 0.7% | **0.0%** |
+| 连接求解迭代 | 4 | **2**（成本减半） |
+
+`DivisionKickProbe` 容差随之从 0.18 收紧到 0.10。
+
+### 踩过的坑
+
+- **GDScript `_solve_links` 用「cells 里有没有 `cell_vel_x`」推断走哪条分支**：
+  `PhysicsStepParityProbe` 构造的 CellArray 带该数组但走旧路径 → 两条路径分叉
+  （`checked=2501 failures=495`）。改为由**调用方传参**决定。
+- **位置版阻尼跟着改成 1.0 会过冲**：`SmokeTest` 的「软弹簧必须收敛到静息长」直接失败
+  （rest=10.5 got 30）。
+
+### 闸门
+
+`NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、`SmokeTest SCRIPTS=111 FAILURES=0`、
+`LinkContactProbe 4/0`、`ContactBounceProbe 9/0`、`SpinRollProbe 3/0`、`DivisionKickProbe 0`、
+`BehaviorOutputProbe 5/0`、`BehaviorSignalParityProbe 4844/0`、`SplitBandProbe 4/0`。
+
+---
+
 ## v0.64.0 — 显式速度模型 + 物理角速度（滚动）（2026-11-30）
 
 **类型**：物理架构变更。新增 `cell_vel_x/y` 与 `cell_spin`，改

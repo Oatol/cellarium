@@ -858,17 +858,30 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		const double inverse = 1.0 / distance;
 		const double nx = dx * inverse;
 		const double ny = dy * inverse;
-		const double rel_vx =
-				(static_cast<double>(next_pos_x[b]) - static_cast<double>(next_prev_x[b])) -
-				(static_cast<double>(next_pos_x[a]) - static_cast<double>(next_prev_x[a]));
-		const double rel_vy =
-				(static_cast<double>(next_pos_y[b]) - static_cast<double>(next_prev_y[b])) -
-				(static_cast<double>(next_pos_y[a]) - static_cast<double>(next_prev_y[a]));
-		const double along = (rel_vx * nx + rel_vy * ny) * velocity_damping * 0.5;
-		next_pos_x.set(a, static_cast<float>(static_cast<double>(next_pos_x[a]) + nx * along));
-		next_pos_y.set(a, static_cast<float>(static_cast<double>(next_pos_y[a]) + ny * along));
-		next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * along));
-		next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * along));
+		double rel_vx;
+		double rel_vy;
+		if (use_velocity) {
+			// v0.65.0：显式速度模型下按**速度**消相对速度。旧实现调位置 ——
+			// 位置被拉回，但速度还在，下一 tick 继续推离，连接稳态因此比静息距大 15%。
+			rel_vx = static_cast<double>(next_vel_x[b]) - static_cast<double>(next_vel_x[a]);
+			rel_vy = static_cast<double>(next_vel_y[b]) - static_cast<double>(next_vel_y[a]);
+			const double along = (rel_vx * nx + rel_vy * ny) * velocity_damping * 0.5;
+			next_vel_x.set(a, static_cast<float>(static_cast<double>(next_vel_x[a]) + nx * along));
+			next_vel_y.set(a, static_cast<float>(static_cast<double>(next_vel_y[a]) + ny * along));
+			next_vel_x.set(b, static_cast<float>(static_cast<double>(next_vel_x[b]) - nx * along));
+			next_vel_y.set(b, static_cast<float>(static_cast<double>(next_vel_y[b]) - ny * along));
+		} else {
+			rel_vx = (static_cast<double>(next_pos_x[b]) - static_cast<double>(next_prev_x[b])) -
+					(static_cast<double>(next_pos_x[a]) - static_cast<double>(next_prev_x[a]));
+			rel_vy = (static_cast<double>(next_pos_y[b]) - static_cast<double>(next_prev_y[b])) -
+					(static_cast<double>(next_pos_y[a]) - static_cast<double>(next_prev_y[a]));
+			// 位置版保留 v0.52 的 0.12：旧路径的 `rel_v` 是「整段位移」，1.0 会直接过冲。
+			const double along = (rel_vx * nx + rel_vy * ny) * 0.12 * 0.5;
+			next_pos_x.set(a, static_cast<float>(static_cast<double>(next_pos_x[a]) + nx * along));
+			next_pos_y.set(a, static_cast<float>(static_cast<double>(next_pos_y[a]) + ny * along));
+			next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * along));
+			next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * along));
+		}
 	}
 	Dictionary result;
 	result["pos_x"] = next_pos_x;

@@ -30,6 +30,7 @@
 
 - Godot `4.7.2.stable.official.ed1daf0bf`；godot-cpp 官方无 4.7 tag，使用 master commit `24b9df7a88d40bcaf1f157703d4220185cb71fbf`。
 - `extension_api.json` 由 `godot --headless --dump-extension-api` 导出，**不入库**（6.9 MB 引擎产物），v0.32.0 时点 SHA-256：`d0e4c08c03b165156dabe6bfb6a906baf0069189f62035341230a246c86d6986`。重建时重新导出，引擎版本不符会导致绑定错位。
+- v0.65.0 入库 DLL SHA-256：`47A07A3DA1C9B7B1687F4835368819C6FF168260BFB6EBA4B7A79868E7530D8B`（连接阻尼在 `use_velocity` 分支改到**速度级**（`vel += n·along`，`LINK_VELOCITY_DAMPING=1.0` 完全消掉轴向相对速度）；位置分支保留 0.12 并硬编码。`CONSTRAINT_ITERATIONS` 由 4 回归 2、`LINK_STIFFNESS` 由 0.90 回归 0.55。）
 - v0.64.0 入库 DLL SHA-256：`0B30E058D73CB060C68AC5D7246D6C75AFFFA7DD8F651668F91CD9F3FDAB0FB8`（`step_verlet_and_links()` 新增 `vel_x/vel_y`：非空时走显式速度积分 `vel += impulse; vel *= damping; pos += vel`，空数组退回旧的 `v = pos − prev`；新增 `spin_impulse/spin/spin_damping` 积分物理角速度。`accumulate_contact_forces()` 返回 `count*3`（fx, fy, spin_impulse），用接触点切向相对速度按滚动无滑 `spin_a = +v_tan/r_a`、`spin_b = −v_tan/r_b` 松弛。）
 - v0.63.0 入库 DLL SHA-256：`E0D83326C2B7BF25985922DBDD42532D2A4F13484E519226657382D095DF107C`（`CellNeural.collect_signal_sources()` 的分泌索引 3→4（[3] 改为吞噬）；`CellMetabolism.compute_environment_batch()` 用已传入的 `intents` 调制 `feeding_factor`（拉满翻倍），不改签名。）
 - v0.62.0 入库 DLL SHA-256：`6BA43AFB64FD987272CF0DD78410A2B3ACA264D7436E255BAD7535548DEC1FEA`（新增 `CellSpatial.accumulate_contact_forces()`：Cell Lab 式接触力，`d50` 纯代数、相切 2r 处归零；已连接对半径各缩 0.25r，使力在连接静息距归零。`step_verlet_and_links()` 新增 `impulse_x/y` 两个可选参数，空数组完全退回旧行为。力累加用 `std::vector<double>`、最后一次转 float32，与 GDScript 的 `PackedFloat64Array` 逐位对齐。）
