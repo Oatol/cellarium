@@ -4,6 +4,54 @@
 
 ---
 
+## v0.68.0 — 修「细胞卡在正中心并吸住邻居」（2026-11-30）
+
+**类型**：严重 BUG 修复。改 `CellPhysics.project_to_dish` / `step` 与原生 `cell_spatial.cpp`。
+**改 state hash**。
+
+### 现象
+
+细胞数到五千多时，皿正中心出现一个**不动的细胞**，接触到的细胞被它「吸住」固定在
+同一位置；这些细胞仍能长大、分裂，但无法移动，于是数量继续倍增。
+
+### 根因（两个缺陷叠加）
+
+1. **接触冲量无上限**。`d50/s` 在深重叠时发散（分裂出生距只有 0.2r），一 tick 能把细胞
+   推出几十个半径，位置随即溢出成 `inf`。
+2. **`project_to_dish` 对 `inf/NaN` 退化**：
+
+```gdscript
+var offset = pos - center
+if offset.length_squared() <= effective_radius²: continue   # inf 时为 false，进分支
+var normal = offset.normalized()                            # inf/inf → (0,0)
+var boundary = center + normal * effective_radius           # = center ！
+```
+
+于是位置被钳到**正中心**，而速度仍然是爆炸值 —— 邻居被它推住、又因为位置被钳住而
+无法离开，形成「吸住」。
+
+3. 附带缺陷：`project_to_dish` 还在改 `prev`，但 v0.64.0 之后物理用 `cell_vel`，
+   **撞墙后速度没被反射**，细胞贴着边界不动。
+
+### 改法
+
+- **位移上限**：`MAX_STEP_RADIUS_RATIO = 1.0`，单 tick 位移不超过一个细胞半径
+  （原生与 GDScript 同步）。
+- **皿壁投影**：加 `vel_x/vel_y` 参数，按 `normal_damping` 反射**速度**而不是只改 `prev`；
+  `length_squared` 非有限时把细胞复位到中心并把速度清零（而不是靠 `normalized()` 退化）。
+- **数值保护**：用 `offset / length` 代替 `normalized()`，`length > effective_radius > 0` 恒成立。
+
+### 验证
+
+新增 `tools/NumericHealthProbe.gd`（4 项）：320 个细胞挤在半径 60 的圆里跑 150 tick，
+断言位置全部有限、无细胞卡在中心 1 单位内且速度≈0、全部在皿内、细胞存活。
+实测 `non_finite=0 pinned=0 max_radius=143.1`。
+
+`NativeParityProbe OK`、`ContactBounceProbe 9/0`、`SpinRollProbe 3/0`、
+`LinkContactProbe 4/0`、`SmokeTest SCRIPTS=114 FAILURES=0`。
+
+---
+
 ## v0.67.0 — 神经权重编辑器（D3）（2026-11-30）
 
 **类型**：编辑器能力。改 `Genome` / `CellBehavior` / `OrganismManager` / `DevEditorPanel`。

@@ -710,6 +710,17 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		}
 		vx *= damping;
 		vy *= damping;
+		// v0.68.0：单 tick 位移上限 = 一个细胞半径。深重叠时 `d50/s` 发散会把速度推到
+		// 几十个半径/tick，位置溢出成 inf，随后被皿壁投影钳到中心（「吸住邻居」的 bug）。
+		{
+			const double max_step = cell_radius > 0.0 ? cell_radius : 1.0;
+			const double speed_squared = vx * vx + vy * vy;
+			if (speed_squared > max_step * max_step) {
+				const double shrink = max_step / std::sqrt(speed_squared);
+				vx *= shrink;
+				vy *= shrink;
+			}
+		}
 		next_prev_x.set(i, static_cast<float>(x));
 		next_prev_y.set(i, static_cast<float>(y));
 		next_pos_x.set(i, static_cast<float>(x + vx));

@@ -17,6 +17,10 @@ const CONTACT_STIFFNESS: float = 1.0
 const SPIN_COUPLING: float = 0.15
 ## v0.64.0：角速度每 tick 的保留比例（与平动 DAMPING 独立，转动衰减更快）。
 const SPIN_DAMPING: float = 0.96
+## v0.68.0：单 tick 位移上限（单位：细胞半径）。接触力在深重叠时 `d50/s` 会发散
+## （分裂出生距 0.2r 时尤其明显），冲量能把细胞一 tick 推出几十个半径、位置变 inf，
+## 进而被皿壁投影钳到中心并「吸住」邻居。这个上限把速度钉在物理可解释的量级。
+const MAX_STEP_RADIUS_RATIO: float = 1.0
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
 ## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b) + 2·link_l。
@@ -68,7 +72,9 @@ const SPATIAL_HASH_SOFT_LIMIT: int = 16
 const FLAT_KEY_OFFSET: int = 1000000
 const FLAT_KEY_SPAN: int = 2000001
 
-static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, normal_damping: float, radius_scales: PackedFloat32Array = PackedFloat32Array(), base_radius: float = 0.0) -> int:
+static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, normal_damping: float, radius_scales: PackedFloat32Array = PackedFloat32Array(), base_radius: float = 0.0,
+		vel_x: PackedFloat32Array = PackedFloat32Array(),
+		vel_y: PackedFloat32Array = PackedFloat32Array()) -> int:
 	if cells == null or radius <= 0.0 or normal_damping < 0.0 or normal_damping > 1.0:
 		return -1
 	var count: int = int(cells.call("size"))
@@ -77,23 +83,51 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
 	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
+	# v0.68.0：显式速度模型下必须反射 `cell_vel`，只改 `prev` 对物理无效 ——
+	# 撞墙后速度仍指向墙外，细胞被永久压在边界上（贴墙不动）。
+	var use_vel: bool = vel_x.size() >= count and vel_y.size() >= count
 	var projected: int = 0
 	for cell_index in range(count):
 		if alive[cell_index] == 0:
 			continue
 		var scale: float = float(radius_scales[cell_index]) if cell_index < radius_scales.size() else 1.0
 		var effective_radius: float = maxf(1.0, radius - base_radius * (scale - 1.0))
-		var offset: Vector2 = Vector2(pos_x[cell_index], pos_y[cell_index]) - center
-		if offset.length_squared() <= effective_radius * effective_radius:
+		var px_value: float = float(pos_x[cell_index])
+		var py_value: float = float(pos_y[cell_index])
+		var offset: Vector2 = Vector2(px_value, py_value) - center
+		var length_squared: float = offset.length_squared()
+		# v0.68.0：数值保护。速度爆炸会让位置变成 inf/NaN，此时 `length_squared` 也是 inf/NaN，
+		# 下面的 `<= r²` 判据为 false 进入分支，而 `normalized()` 对 inf/NaN 会退化成 (0,0)，
+		# 于是 `boundary = center` —— 细胞被钳在**正中心**，且速度仍爆炸，邻居被它吸住。
+		if not is_finite(length_squared):
+			pos_x[cell_index] = center.x
+			pos_y[cell_index] = center.y
+			prev_x[cell_index] = center.x
+			prev_y[cell_index] = center.y
+			if use_vel:
+				vel_x[cell_index] = 0.0
+				vel_y[cell_index] = 0.0
+			projected += 1
 			continue
-		var normal: Vector2 = offset.normalized()
+		if length_squared <= effective_radius * effective_radius:
+			continue
+		var length: float = sqrt(length_squared)
+		var normal: Vector2 = offset / length
 		var boundary: Vector2 = center + normal * effective_radius
-		var current_position: Vector2 = Vector2(pos_x[cell_index], pos_y[cell_index])
-		var velocity: Vector2 = current_position - Vector2(prev_x[cell_index], prev_y[cell_index])
-		var tangent_velocity: Vector2 = velocity - normal * velocity.dot(normal)
-		var reflected_velocity: Vector2 = tangent_velocity - normal * velocity.dot(normal) * normal_damping
+		var current_position: Vector2 = Vector2(px_value, py_value)
+		var velocity: Vector2
+		if use_vel:
+			velocity = Vector2(float(vel_x[cell_index]), float(vel_y[cell_index]))
+		else:
+			velocity = current_position - Vector2(prev_x[cell_index], prev_y[cell_index])
+		var normal_speed: float = velocity.dot(normal)
+		var tangent_velocity: Vector2 = velocity - normal * normal_speed
+		var reflected_velocity: Vector2 = tangent_velocity - normal * normal_speed * normal_damping
 		pos_x[cell_index] = boundary.x
 		pos_y[cell_index] = boundary.y
+		if use_vel:
+			vel_x[cell_index] = reflected_velocity.x
+			vel_y[cell_index] = reflected_velocity.y
 		var adjusted_previous: Vector2 = boundary - reflected_velocity
 		prev_x[cell_index] = adjusted_previous.x
 		prev_y[cell_index] = adjusted_previous.y
@@ -102,6 +136,9 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 	cells.set("cell_pos_y", pos_y)
 	cells.set("cell_prev_x", prev_x)
 	cells.set("cell_prev_y", prev_y)
+	if use_vel:
+		cells.set("cell_vel_x", vel_x)
+		cells.set("cell_vel_y", vel_y)
 	return projected
 
 static func resolve_collisions(cells: RefCounted, cell_radius: float, radius_scales: PackedFloat32Array = PackedFloat32Array(), stiffnesses: PackedFloat32Array = PackedFloat32Array()) -> int:
@@ -420,6 +457,13 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 			vy += impulse_y[i]
 		vx *= DAMPING
 		vy *= DAMPING
+		# v0.68.0：位移上限。深重叠时冲量可能把速度推到几十个半径/tick，位置随即溢出。
+		var max_step: float = maxf(cell_radius * MAX_STEP_RADIUS_RATIO, 1e-6)
+		var speed_squared: float = vx * vx + vy * vy
+		if speed_squared > max_step * max_step:
+			var shrink: float = max_step / sqrt(speed_squared)
+			vx *= shrink
+			vy *= shrink
 		prev_x[i] = x
 		prev_y[i] = y
 		pos_x[i] = x + vx

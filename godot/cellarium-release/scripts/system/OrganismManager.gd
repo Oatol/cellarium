@@ -644,7 +644,8 @@ func advance_physics_tick(dt: float) -> void:
 		CELL_PHYSICS_SCRIPT.call("resolve_collisions", cells, cell_radius, cells.get("cell_radius_scale"), cells.get("cell_stiffness"))
 		perf_probe.call("end", "phys_collision_fallback")
 	perf_probe.call("begin", "phys_project")
-	CELL_PHYSICS_SCRIPT.call("project_to_dish", cells, dish_center, maxf(1.0, dish_radius - maxf(cell_radius, 1.0)), boundary_normal_damping, cells.get("cell_radius_scale"), cell_radius)
+	CELL_PHYSICS_SCRIPT.call("project_to_dish", cells, dish_center, maxf(1.0, dish_radius - maxf(cell_radius, 1.0)), boundary_normal_damping, cells.get("cell_radius_scale"), cell_radius,
+		cells.get("cell_vel_x"), cells.get("cell_vel_y"))
 	perf_probe.call("end", "phys_project")
 	perf_probe.call("end", "physics")
 	perf_probe.call("begin", "metabolism")

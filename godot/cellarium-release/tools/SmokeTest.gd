@@ -99,6 +99,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/ChemotaxisProbe.gd",
 	# v0.67.0：基因组神经权重模板闸门（建细胞必须原样采用模板，空模板回退随机）。
 	"res://tools/GenomeWeightProbe.gd",
+	# v0.68.0：数值健康闸门（密集场景位置必须有限、不得有细胞卡在皿中心）。
+	"res://tools/NumericHealthProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
