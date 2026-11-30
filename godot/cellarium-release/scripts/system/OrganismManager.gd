@@ -353,6 +353,12 @@ func get_live_inspection() -> Dictionary:
 	base["weight_norm"] = sqrt(norm_squared)
 	base["physics_reset_count"] = int(CELL_PHYSICS_SCRIPT.get("last_reset_count"))
 	base["physics_reset_detail"] = CELL_PHYSICS_SCRIPT.get("last_reset_detail")
+	# v0.79.0：原生层 NaN 追踪 —— 记录第一次「写入非有限位置」的 stage 与当时数值。
+	var native_spatial: RefCounted = _get_native_spatial()
+	if native_spatial != null and native_spatial.has_method("get_nan_trace"):
+		base["nan_trace"] = native_spatial.call("get_nan_trace")
+	else:
+		base["nan_trace"] = {}
 	base["radius"] = cell_radius
 	base["links"] = int(cells.get("cell_link_count")[index])
 	# v0.71.0：诊断「为什么没有连接」—— 黏附开关与连接上限直接决定建连是否发生。

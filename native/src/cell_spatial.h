@@ -19,6 +19,11 @@ public:
 	CellSpatial() = default;
 	~CellSpatial() override = default;
 
+	// v0.79.0：NaN 源头追踪。`step_verlet_and_links` 里检测到第一次「写入非有限位置」时
+	// 记下 stage（1=积分 2=连接约束）与当时的 x/y/vx/correction，供 GDScript 诊断读取。
+	Dictionary get_nan_trace() const;
+	void reset_nan_trace();
+
 	Dictionary build_neighbor_csr(const PackedFloat32Array &pos_x,
 			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
 			double cell_size);

@@ -4,6 +4,58 @@
 
 ---
 
+## v0.79.0 — native 级 NaN 源头追踪（2026-11-30）
+
+**类型**：诊断（原生层）。改 `CellSpatial`（新增 `get_nan_trace` / `reset_nan_trace`）
+与 `AnalysisPanel`。
+
+### 为什么需要
+
+v0.78.0 拦住了 NaN 的**传播**（44 → 个位数），但**源头仍在**：每 tick 仍有几个细胞
+变成 NaN，位置被复位。要定位只能进原生层，因为主路径是 native。
+
+### 实现
+
+`step_verlet_and_links` 里两处写入位置的地方都加检测，**第一次**命中就记下：
+
+| stage | 位置 | 记录内容 |
+| --- | --- | --- |
+| 1 | 积分 `x + vx` | `x, y, vx, vy` |
+| 2 | 连接约束 `pos + correction` | `pos, correction, rest` |
+
+诊断多一行：
+
+```
+NaN 源头：cell #1234 · 积分 x+vx · x=nan y=... vx=-0.0045 vy=... corr=0 rest=0
+```
+
+`stage 1` + `x=nan` → NaN 是**上一 tick** 写进位置的（本 tick 读进来就是脏的）；
+`stage 1` + `x` 有限但 `vx` 极端 → 冲量把速度推爆；
+`stage 2` → 连接约束的 `correction` 产生 NaN。
+
+### 闸门
+
+新增 `tools/NanTraceProbe.gd`（6 项）：手工把一个细胞位置写成 NaN，跑一 tick 后
+`get_nan_trace()` 必须报 `stage=1`、指向该细胞、并带原始值；`reset_nan_trace()` 能清空。
+实测 `valid=true stage=1 cell=0 x=nan vx=-0.00445`，复位后位置恢复有限。
+
+### 关于「Cell Lab / Alien 为什么不会」
+
+三条结构性差异：
+
+1. **数值宽度**：Cell Lab 是 Java，位置与速度都是 `double`（64 位），`length_squared`
+   要到 1e308 才溢出。我们用 `PackedFloat32Array` + `Vector2`（都是 32 位），
+   **1e19 就溢出**——同样的脏值在 Cell Lab 里根本不会炸。
+2. **力的形状**：Cell Lab 的接触力在相切 2r 处**平滑归零**（`d50`），力有界；我们的
+   深重叠（分裂出生距 0.2r）会撞上 `d50/s` 的陡坡，只能靠钳制兜住。
+3. **不累积脏值**：Cell Lab 每 tick 从力重新积分位置，不会在旧值上叠；我们同样如此，
+   但 `float32` 一旦写进 `inf` 就再也回不来。
+
+所以这不是「我们的物理写错了」，是**数值精度 + 深重叠**这个组合在 `float32` 下更容易
+露馅。真正的根治是位置/速度改用 64 位存储（`PackedFloat64Array`），代价是内存与带宽翻倍。
+
+---
+
 ## v0.78.0 — 接触力拦 NaN，阻止位置污染扩散（2026-11-30）
 
 **类型**：BUG 修复（传播路径）。改原生 `cell_spatial.cpp` 与 `CellPhysics.gd`。

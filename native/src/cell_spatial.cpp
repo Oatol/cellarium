@@ -437,6 +437,20 @@ struct LinkPairSet {
 		return false;
 	}
 };
+
+// v0.79.0：NaN 源头追踪。只在第一次命中时填充，后续不再覆盖。
+struct NanTraceSlot {
+	bool valid = false;
+	int64_t cell = -1;
+	int stage = 0;   // 1 = 积分 (x + vx)，2 = 连接约束 (pos + correction)
+	double x = 0.0;
+	double y = 0.0;
+	double vx = 0.0;
+	double vy = 0.0;
+	double correction = 0.0;
+	double extra = 0.0;   // stage 2 时记录 rest（静息距）
+};
+NanTraceSlot g_nan_trace;
 } // namespace
 
 Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_in,
@@ -740,8 +754,19 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		}
 		next_prev_x.set(i, static_cast<float>(x));
 		next_prev_y.set(i, static_cast<float>(y));
-		next_pos_x.set(i, static_cast<float>(x + vx));
-		next_pos_y.set(i, static_cast<float>(y + vy));
+		const double final_x = x + vx;
+		const double final_y = y + vy;
+		if (!g_nan_trace.valid && (!std::isfinite(final_x) || !std::isfinite(final_y))) {
+			g_nan_trace.valid = true;
+			g_nan_trace.cell = i;
+			g_nan_trace.stage = 1;
+			g_nan_trace.x = x;
+			g_nan_trace.y = y;
+			g_nan_trace.vx = vx;
+			g_nan_trace.vy = vy;
+		}
+		next_pos_x.set(i, static_cast<float>(final_x));
+		next_pos_y.set(i, static_cast<float>(final_y));
 		if (use_velocity) {
 			next_vel_x.set(i, static_cast<float>(vx));
 			next_vel_y.set(i, static_cast<float>(vy));
@@ -850,8 +875,19 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 			const double nx = dx * inverse;
 			const double ny = dy * inverse;
 			const double correction = error * k * 0.5;
-			next_pos_x.set(a, static_cast<float>(static_cast<double>(next_pos_x[a]) + nx * correction));
-			next_pos_y.set(a, static_cast<float>(static_cast<double>(next_pos_y[a]) + ny * correction));
+			const double new_ax = static_cast<double>(next_pos_x[a]) + nx * correction;
+			const double new_ay = static_cast<double>(next_pos_y[a]) + ny * correction;
+			if (!g_nan_trace.valid && (!std::isfinite(new_ax) || !std::isfinite(new_ay))) {
+				g_nan_trace.valid = true;
+				g_nan_trace.cell = a;
+				g_nan_trace.stage = 2;
+				g_nan_trace.x = static_cast<double>(next_pos_x[a]);
+				g_nan_trace.y = static_cast<double>(next_pos_y[a]);
+				g_nan_trace.correction = correction;
+				g_nan_trace.extra = rest;
+			}
+			next_pos_x.set(a, static_cast<float>(new_ax));
+			next_pos_y.set(a, static_cast<float>(new_ay));
 			next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * correction));
 			next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * correction));
 		}
@@ -1020,6 +1056,25 @@ PackedFloat32Array CellSpatial::sample_fields_nearest(const PackedFloat32Array &
 	return result;
 }
 
+
+Dictionary CellSpatial::get_nan_trace() const {
+	Dictionary result;
+	result["valid"] = g_nan_trace.valid;
+	result["cell"] = g_nan_trace.cell;
+	result["stage"] = g_nan_trace.stage;
+	result["x"] = g_nan_trace.x;
+	result["y"] = g_nan_trace.y;
+	result["vx"] = g_nan_trace.vx;
+	result["vy"] = g_nan_trace.vy;
+	result["correction"] = g_nan_trace.correction;
+	result["rest"] = g_nan_trace.extra;
+	return result;
+}
+
+void CellSpatial::reset_nan_trace() {
+	g_nan_trace = NanTraceSlot();
+}
+
 void CellSpatial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build_neighbor_csr", "pos_x", "pos_y", "alive", "cell_size"),
 			&CellSpatial::build_neighbor_csr);	ClassDB::bind_method(D_METHOD("collect_inputs_batch", "energies", "alive", "types", "fields_flat", "sample_indices", "neighbor_offsets", "neighbor_values", "energy_max"),
@@ -1032,6 +1087,8 @@ void CellSpatial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b", "link_gap_ratio", "link_length_ratio"),
 			&CellSpatial::resolve_collisions_soft,
 			DEFVAL(0.4), DEFVAL(0.15));
+	ClassDB::bind_method(D_METHOD("get_nan_trace"), &CellSpatial::get_nan_trace);
+	ClassDB::bind_method(D_METHOD("reset_nan_trace"), &CellSpatial::reset_nan_trace);
 	ClassDB::bind_method(D_METHOD("accumulate_contact_forces", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "link_a", "link_b", "contact_stiffness", "dt", "link_gap_ratio", "link_length_ratio", "prev_x", "prev_y", "spin", "spin_coupling"),
 			&CellSpatial::accumulate_contact_forces,
 			DEFVAL(1.0), DEFVAL(1.0 / 60.0), DEFVAL(0.4), DEFVAL(0.15),

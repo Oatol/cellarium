@@ -192,6 +192,7 @@ func _refresh_inspection() -> void:
 		"前进意图 %.4f · 权重范数 %.3f" % [float(info.get("forward_intent", 0.0)), float(info.get("weight_norm", 0.0))],
 		"本 tick 位置复位 %d 个（>0 说明仍有 NaN/inf）" % int(info.get("physics_reset_count", 0)),
 		"  首个复位：%s" % _describe_reset(info.get("physics_reset_detail", {})),
+		"  NaN 源头：%s" % _describe_nan_trace(info.get("nan_trace", {})),
 		"场采样："
 	]
 	lines.insert(3, "能量流(tick %d)：产能 +%.6f · 自身耗能 -%.6f" % [
@@ -242,3 +243,14 @@ func _describe_reset(detail: Variant) -> String:
 	# 整个格式化会静默失败并原样返回格式串（截图里显示的就是 `pos(%.3f, %.3f)`）。
 	# 改用 str() 拼接：它会把 NaN 打成 "nan"、inf 打成 "inf"，正是我们要看的。
 	return "cell #" + str(int(d.get("cell", -1))) 		+ " pos(" + str(pos_value.x) + ", " + str(pos_value.y) + ")" 		+ " vel(" + str(vel_value.x) + ", " + str(vel_value.y) + ")" 		+ " scale " + str(float(d.get("scale", 1.0))) 		+ " len² " + str(float(d.get("length_squared", 0.0)))
+
+## v0.79.0：原生追踪的 NaN 源头。stage 1 = 积分 (x + vx)，stage 2 = 连接约束 (pos + correction)。
+func _describe_nan_trace(trace: Variant) -> String:
+	if not (trace is Dictionary) or (trace as Dictionary).is_empty():
+		return "无（native 未提供）"
+	var t: Dictionary = trace
+	if not bool(t.get("valid", false)):
+		return "本轮未捕获"
+	var stage: int = int(t.get("stage", 0))
+	var stage_name: String = "积分 x+vx" if stage == 1 else ("连接约束 pos+correction" if stage == 2 else "未知 %d" % stage)
+	return "cell #" + str(int(t.get("cell", -1))) + " · " + stage_name 		+ " · x=" + str(float(t.get("x", 0.0))) + " y=" + str(float(t.get("y", 0.0))) 		+ " vx=" + str(float(t.get("vx", 0.0))) + " vy=" + str(float(t.get("vy", 0.0))) 		+ " corr=" + str(float(t.get("correction", 0.0))) + " rest=" + str(float(t.get("rest", 0.0)))

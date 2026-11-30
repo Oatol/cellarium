@@ -102,6 +102,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/GenomeWeightProbe.gd",
 	# v0.68.0：数值健康闸门（密集场景位置必须有限、不得有细胞卡在皿中心）。
 	"res://tools/NumericHealthProbe.gd",
+	# v0.79.0：原生 NaN 追踪闸门（写入非有限位置必须被捕获并标记 stage）。
+	"res://tools/NanTraceProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
