@@ -590,6 +590,8 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 		const int64_t cy = cell_coord(py[a], effective_cell_size);
 		const double scale_a = (a < scale_count) ? static_cast<double>(scale_ptr[a]) : 1.0;
 		const double mass_a = scale_a * scale_a;
+		// v0.78.0：自身位置非有限时直接跳过，否则会给所有邻居注入 NaN。
+		if (!std::isfinite(static_cast<double>(px[a])) || !std::isfinite(static_cast<double>(py[a]))) continue;
 		grid.for_each_neighbor(cx, cy, [&](int32_t bv) {
 			const int b = static_cast<int>(bv);
 			if (b <= a) return;
@@ -609,6 +611,10 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 			const double dx = static_cast<double>(px[b]) - static_cast<double>(px[a]);
 			const double dy = static_cast<double>(py[b]) - static_cast<double>(py[a]);
 			const double s2 = dx * dx + dy * dy;
+			// v0.78.0：必须先挡 NaN。NaN 参与的比较恒为 false，所以下面两个判据
+			// （`s2 >= sum²`、`s2 <= 1e-12`）对 NaN 全都不成立 —— 代码会继续往下算，
+			// 生成 NaN 力并**传染给邻居**（一个 NaN 细胞能污染 8 个），复位数因此成片出现。
+			if (!std::isfinite(s2)) return;
 			const double sum_radius = r1 + r2;
 			if (s2 >= sum_radius * sum_radius || s2 <= 1e-12) return;
 			const double s = std::sqrt(s2);

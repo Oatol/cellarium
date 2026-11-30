@@ -293,6 +293,9 @@ static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 		var cell_y_a: int = floori(pos_y[a] / effective_cell_size)
 		var scale_a: float = float(radius_scales[a]) if a < radius_scales.size() else 1.0
 		var mass_a: float = scale_a * scale_a
+		# v0.78.0：自身位置非有限时跳过，否则会给所有邻居注入 NaN。
+		if not is_finite(pos_x[a]) or not is_finite(pos_y[a]):
+			continue
 		for offset_y in range(-1, 2):
 			for offset_x in range(-1, 2):
 				var key_a: int = _flat_key(cell_x_a + offset_x, cell_y_a + offset_y)
@@ -315,6 +318,10 @@ static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 					var dx: float = pos_x[b] - pos_x[a]
 					var dy: float = pos_y[b] - pos_y[a]
 					var s2: float = dx * dx + dy * dy
+					# v0.78.0：先挡 NaN —— NaN 比较恒 false，下面两个判据对 NaN 都不成立，
+					# 代码会继续算并生成 NaN 力、传染给邻居。
+					if not is_finite(s2):
+						continue
 					var sum_radius: float = r1 + r2
 					if s2 >= sum_radius * sum_radius or s2 <= 1e-12:
 						continue

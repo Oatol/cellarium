@@ -4,6 +4,53 @@
 
 ---
 
+## v0.78.0 — 接触力拦 NaN，阻止位置污染扩散（2026-11-30）
+
+**类型**：BUG 修复（传播路径）。改原生 `cell_spatial.cpp` 与 `CellPhysics.gd`。
+
+### 证据链
+
+用户按 v0.76 的诊断跑出：
+
+```
+本 tick 位置复位 44 个
+  首个复位：cell #636 pos(nan, nan) vel(0.0, 0.0) scale 0.962 len² nan
+```
+
+`vel` 已经是 0（被 `isfinite` 清零），但 `pos` 仍是 NaN —— 说明 NaN 不是速度带进来的，
+而是**从邻居的接触力传进来**。
+
+### 根因：NaN 参与比较恒为 false
+
+```cpp
+const double s2 = dx*dx + dy*dy;                       // 邻居位置 NaN → s2 = NaN
+if (s2 >= sum_radius*sum_radius || s2 <= 1e-12) return; // NaN 两个判据都是 false → 不返回！
+const double s = std::sqrt(s2);                         // NaN
+```
+
+于是继续算 `d50`、`magnitude`，把 **NaN 力**注入 `acc`，邻居的 `vel` 变 NaN，
+`pos += NaN` → 邻居也变 NaN。**一个 NaN 细胞能污染 8 个邻居**，复位数因此成片出现。
+
+### 改法
+
+- 邻居遍历里先 `if (!std::isfinite(s2)) return;`
+- 自身位置非有限时整轮跳过（`continue`），不给任何邻居注入
+- GDScript 回退同改（`is_finite(s2)`）
+
+### 预期效果
+
+**不能消除源头**（NaN 最初的产生点仍未找到），但能**阻止扩散**：复位数应从「成片」
+降到「个位数」。用户实测无黏附 44+、有黏附 ≤15，两者都源于同一个传染机制
+（无黏附时细胞间距更近、邻居更多，传播更快）。
+
+### 探针
+
+`NumericHealthProbe` 改成**无黏附**场景（用户实测的高发路径）。
+600 tick / 8000 细胞仍 `reset_total=0` —— 说明触发还需要更长时间，探针暂不复现。
+`stuck` 判据放宽到 10%（无黏附时中心区锁死 547/8000 ≈ 6.8%，是密度现象不是 bug）。
+
+---
+
 ## v0.77.0 — 修复位详情的格式化（2026-11-30）
 
 **类型**：诊断修复。
