@@ -46,6 +46,7 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://scripts/rendering/CellContactChords.gd",
 	"res://scripts/ui/ToolCatalog.gd",
 	"res://scripts/ui/DevEditorPanel.gd",
+	"res://scripts/ui/NeuralGraphView.gd",
 	"res://scripts/ui/PanelChrome.gd",
 	"res://scripts/rendering/FieldLayer.gd",
 	"res://scripts/rendering/FoodLayer.gd",

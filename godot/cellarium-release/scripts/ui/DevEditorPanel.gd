@@ -70,12 +70,15 @@ var _param_c: SpinBox = null
 var _param_hint: Label = null
 var _trait_sliders: Array[HSlider] = []
 var _trait_labels: Array[Label] = []
-## v0.67.0：神经权重页。`_neural_target_index` 0..3 = 隐层 h0..h3，4..9 = 输出 o0..o5。
-var _neural_target: OptionButton = null
+## v0.67.0 / v0.69.0：神经权重页。用 `NeuralGraphView` 画图，点节点展开它的权重。
+## `_neural_column` 0 = 输入、1 = 隐层、2 = 输出；`_neural_index` 是该列内的序号。
+var _neural_graph: Control = null
 var _neural_rows: VBoxContainer = null
+var _neural_hint: Label = null
 var _neural_sliders: Array[HSlider] = []
 var _neural_value_labels: Array[Label] = []
-var _neural_target_index: int = 0
+var _neural_column: int = 1
+var _neural_index: int = 0
 var _timeline_rows: HBoxContainer = null
 var _summary_label: Label = null
 var _respiration_option: OptionButton = null
@@ -371,31 +374,38 @@ func _build_left_panel() -> Control:
 func _build_neural_section() -> Control:
 	var box: VBoxContainer = VBoxContainer.new()
 	box.add_child(_make_section_title("神经权重（10 → 4 → 6）"))
-	_neural_target = OptionButton.new()
-	for i in range(NEURAL_HIDDEN_COUNT):
-		_neural_target.add_item("隐层 h%d" % i)
-	for o in range(NEURAL_OUTPUT_COUNT):
-		_neural_target.add_item("输出 · %s" % NEURAL_OUTPUT_NAMES[o])
-	_neural_target.item_selected.connect(_on_neural_target_changed)
-	box.add_child(_neural_target)
-	var hint: Label = Label.new()
-	hint.text = "选一项 → 调它下面那排权重（隐层 10 个 / 输出 4 个）"
-	hint.add_theme_font_size_override("font_size", 9)
-	box.add_child(hint)
+	var graph_script: Script = load("res://scripts/ui/NeuralGraphView.gd") as Script
+	_neural_graph = graph_script.new() as Control
+	_neural_graph.connect("node_selected", Callable(self, "_on_neural_node_selected"))
+	box.add_child(_neural_graph)
+	_neural_hint = Label.new()
+	_neural_hint.add_theme_font_size_override("font_size", 9)
+	_neural_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_neural_hint)
 	_neural_rows = VBoxContainer.new()
 	box.add_child(_neural_rows)
 	_rebuild_neural_rows()
 	return box
 
-func _on_neural_target_changed(index: int) -> void:
-	_neural_target_index = index
+## v0.69.0：点图上的节点 → 展开与它相连的权重。
+## 输入节点看 4 条出边（到 h0..h3）；隐层节点看 10 条入边（来自 i0..i9）；
+## 输出节点看 4 条入边（来自 h0..h3）。隐层的出边通过点输出节点访问。
+func _on_neural_node_selected(column: int, index: int) -> void:
+	_neural_column = column
+	_neural_index = index
 	_rebuild_neural_rows()
 
 func _neural_weight_index(offset: int) -> int:
-	if _neural_target_index < NEURAL_HIDDEN_COUNT:
-		return _neural_target_index * NEURAL_INPUT_COUNT + offset
-	var out_index: int = _neural_target_index - NEURAL_HIDDEN_COUNT
-	return NEURAL_HIDDEN_COUNT * NEURAL_INPUT_COUNT + out_index * NEURAL_HIDDEN_COUNT + offset
+	match _neural_column:
+		0:
+			# 输入 index → h{offset}
+			return offset * NEURAL_INPUT_COUNT + _neural_index
+		1:
+			# 隐层 index ← i{offset}
+			return _neural_index * NEURAL_INPUT_COUNT + offset
+		_:
+			# 输出 index ← h{offset}
+			return NEURAL_HIDDEN_COUNT * NEURAL_INPUT_COUNT + _neural_index * NEURAL_HIDDEN_COUNT + offset
 
 func _rebuild_neural_rows() -> void:
 	if _neural_rows == null:
@@ -404,12 +414,22 @@ func _rebuild_neural_rows() -> void:
 		child.queue_free()
 	_neural_sliders.clear()
 	_neural_value_labels.clear()
-	var is_hidden: bool = _neural_target_index < NEURAL_HIDDEN_COUNT
+	var is_hidden: bool = _neural_column == 1
 	var count: int = NEURAL_INPUT_COUNT if is_hidden else NEURAL_HIDDEN_COUNT
+	if _neural_hint != null:
+		if _neural_column == 0:
+			_neural_hint.text = "输入「%s」到 4 个隐层节点的权重" % NEURAL_INPUT_NAMES[_neural_index]
+		elif _neural_column == 1:
+			_neural_hint.text = "隐层 h%d 从 10 个输入接收的权重" % _neural_index
+		else:
+			_neural_hint.text = "输出「%s」从 4 个隐层节点接收的权重" % NEURAL_OUTPUT_NAMES[_neural_index]
 	for k in range(count):
 		var row: HBoxContainer = HBoxContainer.new()
 		var label: Label = Label.new()
-		label.text = "← " + (NEURAL_INPUT_NAMES[k] if is_hidden else "h%d" % k)
+		if is_hidden:
+			label.text = "← " + NEURAL_INPUT_NAMES[k]
+		else:
+			label.text = "→ h%d" % k
 		label.custom_minimum_size = Vector2(84, 0)
 		label.add_theme_font_size_override("font_size", 10)
 		var slider: HSlider = HSlider.new()
@@ -440,11 +460,18 @@ func _on_neural_weight_changed(value: float, offset: int) -> void:
 	draft.set("neural_weights", weights)
 	if offset < _neural_value_labels.size():
 		_neural_value_labels[offset].text = "%.2f" % value
+	if _neural_graph != null:
+		_neural_graph.call("set_weights", weights)
 
 func _refresh_neural_rows() -> void:
-	if draft == null or _neural_sliders.is_empty():
+	if draft == null:
 		return
 	var weights: PackedFloat32Array = draft.get("neural_weights")
+	if _neural_graph != null:
+		_neural_graph.call("set_weights", weights)
+		_neural_graph.call("set_selection", _neural_column, _neural_index)
+	if _neural_sliders.is_empty():
+		return
 	for offset in range(_neural_sliders.size()):
 		var index: int = _neural_weight_index(offset)
 		var value: float = float(weights[index]) if index < weights.size() else 0.0
