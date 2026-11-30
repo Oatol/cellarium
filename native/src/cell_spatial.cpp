@@ -222,7 +222,8 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 		const PackedFloat32Array &pos_y, const PackedFloat32Array &energies,
 		const PackedByteArray &alive, const PackedByteArray &types,
 		const PackedFloat32Array &fields_flat, const PackedInt32Array &sample_indices,
-		double cell_size, double energy_max) {
+		double cell_size, double energy_max,
+		const PackedFloat32Array &field_baseline, const PackedFloat32Array &field_scale) {
 	const int count = alive.size();
 	PackedFloat32Array inputs;
 	inputs.resize(count * 8);
@@ -238,6 +239,12 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 	const float *fields_ptr = fields_flat.ptr();
 	const int32_t *sample_ptr = sample_indices.ptr();
 	const bool use_flat = fields_flat.size() > 0 && sample_indices.size() > 0;
+	// v0.60.0：场通道归一化。场值是物理量（营养浓度、开尔文温度），
+	// 不换算直接 clamp(-1,1) 会让 273 K 恒等于 1.0、营养恒等于常数。
+	// 空数组时保持旧行为（baseline=0、scale=1），CollectInputsGridParityProbe 依赖这一点。
+	const bool use_norm = field_baseline.size() >= 5 && field_scale.size() >= 5;
+	const float *base_ptr = use_norm ? field_baseline.ptr() : nullptr;
+	const float *scale_ptr = use_norm ? field_scale.ptr() : nullptr;
 	const double emax = std::max(energy_max, 0.000001);
 	const GridBuckets grid = GridBuckets::build(pos_x, pos_y, alive, count, cell_size);
 	for (int cell_index = 0; cell_index < count; ++cell_index) {
@@ -252,8 +259,14 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 			const int flat_offset = sample_index * 5;
 			for (int channel = 0; channel < 5; ++channel) {
 				if (flat_offset + channel < fields_flat.size()) {
-					out_ptr[out + channel] =
-							static_cast<float>(clampd(static_cast<double>(fields_ptr[flat_offset + channel]), -1.0, 1.0));
+					double value = static_cast<double>(fields_ptr[flat_offset + channel]);
+					if (use_norm) {
+						const double base = static_cast<double>(base_ptr[channel]);
+						double scale = static_cast<double>(scale_ptr[channel]);
+						if (scale < 1e-6) scale = 1e-6;
+						value = (value - base) / scale;
+					}
+					out_ptr[out + channel] = static_cast<float>(clampd(value, -1.0, 1.0));
 				}
 			}
 		}
@@ -778,8 +791,9 @@ void CellSpatial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("build_neighbor_csr", "pos_x", "pos_y", "alive", "cell_size"),
 			&CellSpatial::build_neighbor_csr);	ClassDB::bind_method(D_METHOD("collect_inputs_batch", "energies", "alive", "types", "fields_flat", "sample_indices", "neighbor_offsets", "neighbor_values", "energy_max"),
 			&CellSpatial::collect_inputs_batch);
-	ClassDB::bind_method(D_METHOD("collect_inputs_grid", "pos_x", "pos_y", "energies", "alive", "types", "fields_flat", "sample_indices", "cell_size", "energy_max"),
-			&CellSpatial::collect_inputs_grid);
+	ClassDB::bind_method(D_METHOD("collect_inputs_grid", "pos_x", "pos_y", "energies", "alive", "types", "fields_flat", "sample_indices", "cell_size", "energy_max", "field_baseline", "field_scale"),
+			&CellSpatial::collect_inputs_grid,
+			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("resolve_collisions", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "iterations"),
 			&CellSpatial::resolve_collisions);
 	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b"),

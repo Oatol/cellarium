@@ -142,6 +142,11 @@ static func collect_inputs_into(
 	var legacy_values: Variant = environment.get("fields", [])
 	var fields_flat: PackedFloat32Array = environment.get("fields_flat", PackedFloat32Array())
 	var sample_indices: PackedInt32Array = environment.get("field_sample_indices", PackedInt32Array())
+	# v0.60：与 native collect_inputs_grid 同一套归一化。缺参数时保持旧行为（baseline=0、scale=1），
+	# 两条路径必须给同样的值，否则 NativeParityProbe 会分叉。
+	var field_baseline: PackedFloat32Array = environment.get("field_baseline", PackedFloat32Array())
+	var field_scale: PackedFloat32Array = environment.get("field_scale", PackedFloat32Array())
+	var use_norm: bool = field_baseline.size() >= 5 and field_scale.size() >= 5
 	var use_flat: bool = fields_flat.size() > 0 and sample_indices.size() > cell_index
 	var sample_index: int = int(sample_indices[cell_index]) if use_flat else -1
 	var legacy_field_values: Variant = fields_by_cell[cell_index] if cell_index < fields_by_cell.size() else legacy_values
@@ -149,9 +154,17 @@ static func collect_inputs_into(
 		if use_flat and sample_index >= 0:
 			var flat_offset: int = sample_index * 5 + channel
 			if flat_offset < fields_flat.size():
-				inputs[channel] = clampf(float(fields_flat[flat_offset]), -1.0, 1.0)
+				var field_value: float = float(fields_flat[flat_offset])
+				if use_norm:
+					field_value = (field_value - float(field_baseline[channel])) \
+						/ maxf(float(field_scale[channel]), 1e-6)
+				inputs[channel] = clampf(field_value, -1.0, 1.0)
 		elif not use_flat and channel < legacy_field_values.size():
 			inputs[channel] = clampf(float(legacy_field_values[channel]), -1.0, 1.0)
+	# v0.60：与 native 路径一致 —— 营养梯度覆盖输入槽 1（温度槽），单点浓度无法表达方向。
+	var field_gradient: PackedFloat32Array = environment.get("field_gradient", PackedFloat32Array())
+	if cell_index < field_gradient.size():
+		inputs[1] = clampf(float(field_gradient[cell_index]), -1.0, 1.0)
 	var same_count: int = 0
 	var other_count: int = 0
 	var neighbor_offsets: PackedInt32Array = environment.get("neighbor_offsets", PackedInt32Array())

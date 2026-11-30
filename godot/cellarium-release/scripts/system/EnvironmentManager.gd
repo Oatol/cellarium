@@ -14,6 +14,7 @@ const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 	"nutrient_density", "temperature", "oxygen_fraction", "max_dev_depth",
 	"light_intensity", "light_source_mode", "light_range", "light_angle_deg", "light_falloff",
 	"food_spawn_amount", "food_lump_radius", "food_layer", "food_coated_ratio",
+	"food_source_count", "food_source_rate", "food_source_radius", "food_source_ring",
 ]
 
 @export_range(0.0, 4.0, 0.01) var nutrient_density: float = 1.0
@@ -28,11 +29,18 @@ const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 @export_range(0.0, 360.0, 1.0) var light_angle_deg: float = 0.0
 @export_range(0.0, 1.0, 0.01) var light_falloff: float = 0.55
 ## Macro 食物池在本项目映射为五通道营养场源项；不使用全局 RNG。
-@export_range(0.0, 0.5, 0.001) var food_spawn_amount: float = 0.12
+@export_range(0.0, 4.0, 0.001) var food_spawn_amount: float = 0.8
 @export_range(0, 8, 1) var food_lump_radius: int = 2
 @export_range(0.0, 1.0, 0.01) var food_layer: float = 0.5
 ## 静态证据字段：Macro 有涂层比例，本项目暂不进物理，仅随快照保存。
 @export_range(0.0, 1.0, 0.01) var food_coated_ratio: float = 0.0
+## v0.60：稳定的食物产生中心。随机团块（food_spawn_amount）制造「偶遇」，
+## 固定中心制造「可学习的长期策略」——细胞能演化出朝中心游，而不是追随机点。
+## 位置完全由 count / ring 决定，不用 RNG，确定性；进存档快照。
+@export_range(0, 16, 1) var food_source_count: int = 6
+@export_range(0.0, 2.0, 0.001) var food_source_rate: float = 0.05
+@export_range(1.0, 128.0, 1.0) var food_source_radius: float = 24.0
+@export_range(0.0, 0.95, 0.01) var food_source_ring: float = 0.6
 @export var dish_center: Vector2 = Vector2(250, 250)
 @export var dish_radius: float = 240.0
 
@@ -50,6 +58,8 @@ var _sample_index_by_cell: Dictionary = {}
 var _sample_index_stale: bool = true
 var _field_samples: Array[PackedFloat32Array] = []
 var _field_samples_flat: PackedFloat32Array = PackedFloat32Array()
+## v0.60：两组采样时缓存的「前方 − 脚下」营养梯度（每细胞一个，已归一化到 -1..1）。
+var _sample_gradient_flat: PackedFloat32Array = PackedFloat32Array()
 ## v0.42 诊断：批量采样准备分段累计耗时，只观测；不进 state hash / 存档。
 var diag_sample_calls: int = 0
 var diag_duplicate_usec: int = 0
@@ -177,6 +187,42 @@ func apply_nutrient_sources(tick_index: int) -> bool:
 			food_spawn_amount * weights[index] / total_weight)
 	return true
 
+## v0.60：固定食物中心。count 个中心沿半径为 ring·dish_radius 的圆均匀分布，
+## 每 tick 向 radius 范围内按 1/(1+d²) 注入 food_source_rate（权重已归一化，总量恒定）。
+## 与随机团块互补：随机团块给「偶遇」，固定中心给「可学习的稳定目标」。
+func apply_food_sources() -> bool:
+	if food_source_count <= 0 or food_source_rate <= 0.0 or field == null:
+		return false
+	var resolution: int = int(field.get("resolution"))
+	if resolution <= 0:
+		return false
+	var cell_size: float = 2.0 * dish_radius / float(resolution)
+	var grid_radius: int = maxi(0, int(ceil(food_source_radius / maxf(cell_size, 1e-6))))
+	var offsets: Array[Vector2i] = []
+	var weights: Array[float] = []
+	var total_weight: float = 0.0
+	for dy in range(-grid_radius, grid_radius + 1):
+		for dx in range(-grid_radius, grid_radius + 1):
+			var distance_sq: int = dx * dx + dy * dy
+			if distance_sq > grid_radius * grid_radius:
+				continue
+			var weight: float = 1.0 / float(1 + distance_sq)
+			offsets.append(Vector2i(dx, dy))
+			weights.append(weight)
+			total_weight += weight
+	if total_weight <= 0.0:
+		return false
+	for source_index in range(food_source_count):
+		var angle: float = TAU * float(source_index) / float(food_source_count)
+		var position: Vector2 = dish_center + Vector2(cos(angle), sin(angle)) * dish_radius * food_source_ring
+		var grid: Vector2i = field.call("get_grid_position", position) as Vector2i
+		for index in range(offsets.size()):
+			var offset: Vector2i = offsets[index]
+			field.call("add_source", FIELD_SCRIPT.CHANNEL_NUTRIENT,
+				grid.x + offset.x, grid.y + offset.y,
+				food_source_rate * weights[index] / total_weight)
+	return true
+
 func get_food_store() -> RefCounted:
 	return food_store
 
@@ -245,6 +291,16 @@ func begin_field_sampling_indexed(positions: Array[Vector2], cell_indices: Array
 	diag_duplicate_usec += t1 - t0
 	diag_index_map_usec += t2 - t1
 	diag_field_sample_usec += t3 - t2
+	# v0.60：两组位置（前 N 脚下 + 后 N 前方）时，缓存「前方 − 脚下」的营养梯度。
+	_sample_gradient_flat = PackedFloat32Array()
+	var cell_count: int = _sample_cell_indices.size()
+	if cell_count > 0 and _field_samples_flat.size() == cell_count * FIELD_CHANNEL_COUNT * 2:
+		_sample_gradient_flat.resize(cell_count)
+		var inv_scale: float = 1.0 / maxf(BEHAVIOR_INPUT_SCALE[0], 1e-6)
+		for i in range(cell_count):
+			var ahead: float = _field_samples_flat[(cell_count + i) * FIELD_CHANNEL_COUNT]
+			var here: float = _field_samples_flat[i * FIELD_CHANNEL_COUNT]
+			_sample_gradient_flat[i] = clampf((ahead - here) * inv_scale, -1.0, 1.0)
 
 func sample_fields(position: Vector2) -> PackedFloat32Array:
 	var index: int = _sample_positions.find(position)
@@ -275,7 +331,18 @@ func _rebuild_sample_index_by_cell() -> void:
 	_sample_index_stale = false
 
 func get_field_samples_flat() -> PackedFloat32Array:
+	# v0.60：两组采样时，扁平缓冲是 2N×5（前 N 脚下、后 N 前方）。
+	# 代谢与既有消费者只认前 N×5，这里切出前半段，保持原语义不变。
+	var cell_count: int = _sample_cell_indices.size()
+	var single_size: int = cell_count * FIELD_CHANNEL_COUNT
+	if cell_count > 0 and _field_samples_flat.size() == single_size * 2:
+		return _field_samples_flat.slice(0, single_size)
 	return _field_samples_flat
+
+## v0.60：营养梯度（前方 − 脚下，已按 BEHAVIOR_INPUT_SCALE[0] 归一化）。
+## 长度 = 活细胞数；两组采样未启用时为空数组。
+func get_field_gradient_flat() -> PackedFloat32Array:
+	return _sample_gradient_flat
 
 func get_field_sample_index_array(cell_count: int) -> PackedInt32Array:
 	# v0.45：_sample_index_by_cell 就是 _sample_cell_indices 的逆映射（sample_index → cell_index），
@@ -286,6 +353,49 @@ func get_field_sample_index_array(cell_count: int) -> PackedInt32Array:
 	for sample_index in range(_sample_cell_indices.size()):
 		indices[_sample_cell_indices[sample_index]] = sample_index
 	return indices
+
+## v0.60：行为输入的场归一化参数。
+## 场值是物理量（营养浓度 0~1、温度 273 K），`collect_inputs_grid` 直接 clamp(-1,1) 的结果是
+## 温度整片钳成 1.0、营养钳成常数 —— 实测 8 个输入里有 5 个恒为常数，行为网络等于瞎的。
+## baseline 取**当前场网格均值**（自适应衰减与细胞消耗），scale 是「满格所需偏离量」：
+## 营养 5% 浓度差、温度 10 K、氧 10%、光照 0.30、信号 0.20 即视为满格。
+const BEHAVIOR_INPUT_SCALE: Array[float] = [0.05, 10.0, 0.10, 0.30, 0.20]
+
+## 诊断开关：CELLARIUM_FIELD_NORM=0 时退回旧行为（baseline=0、scale=1），用于同会话 A/B。
+func _field_norm_disabled() -> bool:
+	return OS.get_environment("CELLARIUM_FIELD_NORM") == "0"
+
+func get_behavior_field_baseline() -> PackedFloat32Array:
+	var result: PackedFloat32Array = PackedFloat32Array()
+	result.resize(FIELD_CHANNEL_COUNT)
+	if _field_norm_disabled():
+		return result
+	if field == null:
+		return result
+	var channels: Array = field.get("channels") as Array
+	if channels.size() != FIELD_CHANNEL_COUNT:
+		return result
+	var mask: PackedByteArray = field.get("dish_mask") as PackedByteArray
+	for channel in range(FIELD_CHANNEL_COUNT):
+		var values: PackedFloat32Array = channels[channel] as PackedFloat32Array
+		var use_mask: bool = mask.size() == values.size()
+		var total: float = 0.0
+		var tally: int = 0
+		for i in range(values.size()):
+			if use_mask and mask[i] == 0:
+				continue
+			total += values[i]
+			tally += 1
+		result[channel] = total / float(maxi(tally, 1))
+	return result
+
+func get_behavior_field_scale() -> PackedFloat32Array:
+	if _field_norm_disabled():
+		var ones: PackedFloat32Array = PackedFloat32Array()
+		ones.resize(FIELD_CHANNEL_COUNT)
+		ones.fill(1.0)
+		return ones
+	return PackedFloat32Array(BEHAVIOR_INPUT_SCALE)
 
 func get_field_diagnostics() -> Dictionary:
 	field_diagnostics = field.call("get_backend_diagnostics")

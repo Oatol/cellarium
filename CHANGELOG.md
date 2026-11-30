@@ -4,6 +4,100 @@
 
 ---
 
+## v0.60.0 — 行为输入归一化 + 前瞻采样与营养梯度 + 稳定食物源（2026-11-30）
+
+**类型**：玩法机制修复 + 闸门扩面。改 `EnvironmentField` / `EnvironmentManager` /
+`OrganismManager` / `CellBehavior` / 原生 `CellSpatial.collect_inputs_grid`，**改 state hash**
+（场衰减、行为输入、食物源都变），`SCHEMA_VERSION` 保持 10，`GNP1` 不动。
+
+### 现象（用户实测）
+
+单细胞「没有处理环境信息的能力，只会朝一个方向运动，偶尔改变运动方向」。
+
+### 定位（探针实测，256 初始细胞 / 240 tick / 5411 细胞）
+
+`tools/_InputProbe.gd`（用完即删）打印 8 个行为输入的分布：
+
+| 输入 | 修复前 | 结论 |
+| --- | --- | --- |
+| 营养 | 0.40 ± 0.016 | 几乎常数（衰减后基线漂移，团块只造成 ±4%） |
+| 温度 | **1.0 ± 0.033** | 273 K 被 `clamp(-1,1)` **整片钳成 1.0** |
+| 氧气 | 0 ± 0 | 常数（`oxygen_fraction=0`） |
+| 光照 | 0.236 ± 0.148 | 唯一有梯度的通道 |
+| 信号 | 0.217 ± 0.132 | 有梯度（细胞分泌） |
+| 邻域同类 | **1.0 ± 0** | 恒为 1（`min(count/8,1)` 在密集群落饱和） |
+| 邻域异类 | **0 ± 0** | 恒为 0（单物种） |
+| 能量比 | 0.035 ± 0.007 | 近乎常数（`E/1.0`，实际 E≈0.035） |
+
+8 个输入里 5 个是死的。两个叠加根因：
+
+1. **量纲不匹配**：场值是物理量（营养浓度、开尔文温度），`collect_inputs_grid` 直接
+   `clampd(value, -1.0, 1.0)`。273 K → 1.0、营养 1.0 → 1.0，梯度信息全部丢失。
+2. **场自身在衰减**：`DECAY=[0.004,0.002,0.003,0,0.02]` 让营养 10 秒内耗尽、
+   温度 240 tick 从 273 K 掉到 168 K（实测 `field_temp mean=168.66`）。
+
+另有一处探针自身的坑：`_InputProbe` 只设了 `OrganismManager.dish_center=ZERO`，
+`EnvironmentManager` 仍是默认 `(250,250)/240`，采样坐标错位，2048 个细胞里只有 93 个
+采到场值。修正后才是上面这张表。**探针也必须用同一套皿心/半径**。
+
+### 改法
+
+1. **场衰减**（`EnvironmentField.DECAY`）：营养 `0.004→0.0004`、温度 `0.002→0`、
+   氧 `0.003→0`、信号 `0.02→0.004`。环境温度与背景气体不凭空耗散，只有扩散。
+2. **归一化**（原生 `collect_inputs_grid` 新增 `field_baseline` / `field_scale` 两个可选参数）：
+   `value = (raw - baseline[ch]) / max(scale[ch], 1e-6)`，再 clamp。空数组时退回旧行为，
+   `CollectInputsGridParityProbe 41112/0` 依赖这一点。
+   baseline 取**当前场网格均值**（自适应衰减与细胞消耗），scale 固定：
+   营养 5% 浓度差、温度 10 K、氧 10%、光照 0.30、信号 0.20 即满格。
+3. **前瞻采样 + 营养梯度**（`OrganismManager._field_sample_positions`）：
+   返回 **2N** 个位置（前 N 脚下、后 N 朝向前方 0.6r），`EnvironmentManager` 缓存
+   「前方 − 脚下」并归一化，写进**输入槽 1**（温度槽 —— 均匀皿里恒 0、无信息，代谢也不消费该通道）。
+   采样点贴皿边时前瞻点退回细胞自身位置。
+4. **营养扩散与团块**：`DIFFUSION[0] 0.08→0.01`（让团块保持形状）、
+   `food_spawn_amount 0.12→0.8`。
+5. **稳定食物源**（`EnvironmentManager.apply_food_sources`）：`food_source_count` 个中心
+   沿 `food_source_ring·dish_radius` 均匀分布，每 tick 向 `food_source_radius` 内按
+   `1/(1+d²)` 注入 `food_source_rate`（权重归一化，总量恒定）。位置不用 RNG，进存档快照。
+   与随机团块互补：随机团块给「偶遇」，固定中心给「可学习的稳定目标」。
+
+### 效果（同一探针，400 tick / 64 初始细胞）
+
+| 输入 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 营养 | 0.40 ± 0.016 | **-0.04 ± 0.22** |
+| 温度 | 1.0 ± 0.033（钳死） | **0 ± 0.024**（正确表达「无梯度」） |
+| 光照 | 0.236 ± 0.148 | **0.31 ± 0.45** |
+| 信号 | 0.217 ± 0.132 | **0.43 ± 0.62** |
+| 营养梯度 | 不存在 | **±0.373**（食物源开启后 ±0.466） |
+
+**梯度确实驱动行为**：手工装「前进 = +2×梯度」的权重后
+`corr(前进, 梯度) = 0.549`。聚集比仍是 0.97 —— 随机权重不会觅食、400 tick（约 6 代）
+也来不及演化。这条留给 P3（维度扩展）+ 神经权重编辑器。
+
+### 闸门
+
+- 新增 `tools/BehaviorInputProbe.gd`（7 项）：营养峰归一化后可分辨（近 1.0 / 远 -0.008）、
+  均匀温度归一化为 0、**旧行为确实把 273 K 钳成 1.0 且两点营养差 < 0.01**（把 bug 本身写成断言）、
+  朝营养峰方向梯度为正。已登记 `SmokeTest.SCRIPT_MANIFEST`。
+- `SmokeTest` 的 `_legacy_diffuse_cell` 改为从脚本常量读 `DIFFUSION` / `DECAY`
+  （原来硬编码旧值，改常量后立即挡了一次 —— 闸门有效）。
+- `CollectInputsGridParityProbe 41112/0`、`NativeParityProbe OK`、
+  `PhysicsStepParityProbe 2501/0`、`SmokeTest SCRIPTS=107 FAILURES=0`。
+- `LinkDeriveProbe 0`、`CellSlotReuseProbe 32/0`、`SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、
+  `SplitBandProbe 4/0`、`DivisionKickProbe 0`、`PreviewExtentProbe 20/0`、
+  `CellParamsTextureProbe 9/0`、`ContactChordProbe 25/0`。
+- `ShaderMembraneProbe` / `CellExtentProbe` / `MembraneLayerProbe` **本轮未跑**：
+  D 盘编辑器（PID 18980）占着 GPU，headless 下创建 rendering device 卡死。三者都是渲染闸门，
+  本次未改渲染层，关闭编辑器后需补跑。
+
+### 遗留
+
+- 邻域同类恒 1.0、异类恒 0、能量比近乎常数：前两者是「密度饱和」与「单物种」的必然结果，
+  能量比需要改成 `E / division_mass` 才有区分度 —— 留给 P2（输出接线）一并处理。
+- 营养梯度借用温度槽。P3 扩到 10 输入后要还回独立槽位。
+
+---
+
 ## v0.59.2 — 修 shader 局部 y 轴反向：斜向弦错位 / 90° 反向的真根因（2026-11-29）
 
 **类型**：渲染缺陷修复 + 闸门扩面。只改 `cell_membrane.gdshader` 的一行与 `ShaderMembraneProbe`

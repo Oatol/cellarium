@@ -397,17 +397,31 @@ func advance_physics_tick(dt: float) -> void:
 			and native_spatial.has_method("collect_inputs_grid"):
 			var fields_flat: PackedFloat32Array = PackedFloat32Array()
 			var sample_indices: PackedInt32Array = PackedInt32Array()
+			var field_baseline: PackedFloat32Array = PackedFloat32Array()
+			var field_scale: PackedFloat32Array = PackedFloat32Array()
 			if environment_manager != null:
 				fields_flat = environment_manager.call("get_field_samples_flat") as PackedFloat32Array
 				# v0.45 诊断：behavior 内部 idxarr 重建开销，只读埋点不进 hash。
 				perf_probe.call("begin", "beh_idxarr")
 				sample_indices = environment_manager.call("get_field_sample_index_array", cell_count) as PackedInt32Array
 				perf_probe.call("end", "beh_idxarr")
+				# v0.60：场通道归一化参数。缺这两个参数时场值被 clamp(-1,1) 钳成常数。
+				field_baseline = environment_manager.call("get_behavior_field_baseline") as PackedFloat32Array
+				field_scale = environment_manager.call("get_behavior_field_scale") as PackedFloat32Array
 			perf_probe.call("begin", "beh_collect")
 			var inputs_grid: PackedFloat32Array = native_spatial.call("collect_inputs_grid",
 				cells.get("cell_pos_x"), cells.get("cell_pos_y"), cells.get("cell_energy"),
 				cells.get("cell_alive"), cells.get("cell_type"),
-				fields_flat, sample_indices, 64.0, 1.0) as PackedFloat32Array
+				fields_flat, sample_indices, 64.0, 1.0,
+				field_baseline, field_scale) as PackedFloat32Array
+			# v0.60：把「前方 − 脚下」的营养梯度写进输入槽 1（温度槽）。
+			# 单点浓度无法表达方向，实测只喂前瞻值时聚集比仍是 0.98；加了差分才可能趋化。
+			# 均匀皿里温度恒等于 baseline、该槽恒 0，代谢也不消费通道 1，故可安全借用。
+			if environment_manager != null:
+				var gradient: PackedFloat32Array = environment_manager.call("get_field_gradient_flat") as PackedFloat32Array
+				var grad_count: int = mini(gradient.size(), cell_count)
+				for grad_index in range(grad_count):
+					inputs_grid[grad_index * 8 + 1] = gradient[grad_index]
 			perf_probe.call("end", "beh_collect")
 			perf_probe.call("begin", "beh_eval")
 			_behavior_outputs_flat = native_neural.call("evaluate_batch",
@@ -607,6 +621,13 @@ func _species_populations() -> Dictionary:
 		populations[species_id] = int(populations.get(species_id, 0)) + 1
 	return populations
 
+## v0.60：场采样点返回**两组**（前 N = 细胞脚下，后 N = 朝向前方 0.6r）。
+## 单点采样只给一个标量浓度，细胞无法知道「往哪边更浓」——实测把前瞻值单独喂进网络，
+## 聚集比仍是 0.98（等于随机分布）。必须拿到「前方 − 脚下」的差分才能形成趋化。
+## 差分写进输入槽 1（温度槽；均匀皿里温度恒 0、无信息，代谢也不消费该通道）。
+## 位置贴到皿边时，前瞻点退回细胞自身位置，避免采到皿外恒 0。
+const SENSE_LOOKAHEAD: float = 0.6
+
 func _field_sample_positions() -> Array[Vector2]:
 	# v0.42：直接读 SoA 列，避免每次采样对 1025 个细胞做动态 call("get_position")。
 	# CellArray.get_position() 本身即 Vector2(cell_pos_x[i], cell_pos_y[i])，逐位等价。
@@ -614,9 +635,37 @@ func _field_sample_positions() -> Array[Vector2]:
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	for cell_index in range(int(cells.call("size"))):
-		if alive[cell_index] != 0:
-			positions.append(Vector2(pos_x[cell_index], pos_y[cell_index]))
+	var orientations: PackedFloat32Array = cells.get("cell_orientation")
+	# 诊断开关：CELLARIUM_SENSE_AHEAD=0 时前瞻点退回脚下（两组位置相同 → 差分恒 0）。
+	var sense_ahead: bool = OS.get_environment("CELLARIUM_SENSE_AHEAD") != "0"
+	var has_orientation: bool = sense_ahead and orientations.size() >= pos_x.size() and pos_x.size() > 0
+	var lookahead: float = cell_radius * SENSE_LOOKAHEAD
+	var limit: float = dish_radius * 0.98
+	var limit_sq: float = limit * limit
+	var cell_total: int = int(cells.call("size"))
+	# 前一半：脚下。
+	for cell_index in range(cell_total):
+		if alive[cell_index] == 0:
+			continue
+		positions.append(Vector2(pos_x[cell_index], pos_y[cell_index]))
+	# 后一半：朝向前方（与前一组的活细胞顺序严格一致）。
+	for cell_index in range(cell_total):
+		if alive[cell_index] == 0:
+			continue
+		var base_x: float = pos_x[cell_index]
+		var base_y: float = pos_y[cell_index]
+		if not has_orientation:
+			positions.append(Vector2(base_x, base_y))
+			continue
+		var angle: float = orientations[cell_index]
+		var sample_x: float = base_x + cos(angle) * lookahead
+		var sample_y: float = base_y + sin(angle) * lookahead
+		var dx: float = sample_x - dish_center.x
+		var dy: float = sample_y - dish_center.y
+		if dx * dx + dy * dy > limit_sq:
+			sample_x = base_x
+			sample_y = base_y
+		positions.append(Vector2(sample_x, sample_y))
 	return positions
 
 ## v0.30.0：与 _field_sample_positions() 一一对应的活细胞索引，供 O(1) 场采样查找。
@@ -694,13 +743,22 @@ func _build_behavior_environment() -> Dictionary:
 		neighbor_offsets[cell_count] = neighbor_values.size()
 	var fields_flat: PackedFloat32Array = PackedFloat32Array()
 	var sample_indices: PackedInt32Array = PackedInt32Array()
+	var field_baseline: PackedFloat32Array = PackedFloat32Array()
+	var field_scale: PackedFloat32Array = PackedFloat32Array()
+	var field_gradient: PackedFloat32Array = PackedFloat32Array()
 	if environment_manager != null:
 		fields_flat = environment_manager.call("get_field_samples_flat")
 		sample_indices = environment_manager.call("get_field_sample_index_array", cell_count)
+		field_baseline = environment_manager.call("get_behavior_field_baseline") as PackedFloat32Array
+		field_scale = environment_manager.call("get_behavior_field_scale") as PackedFloat32Array
+		field_gradient = environment_manager.call("get_field_gradient_flat") as PackedFloat32Array
 	return {
 		"fields_by_cell": [],
 		"fields_flat": fields_flat,
 		"field_sample_indices": sample_indices,
+		"field_baseline": field_baseline,
+		"field_scale": field_scale,
+		"field_gradient": field_gradient,
 		"neighbor_offsets": neighbor_offsets,
 		"neighbor_values": neighbor_values,
 		"neighbors": [],

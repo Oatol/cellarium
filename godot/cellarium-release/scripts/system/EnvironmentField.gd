@@ -7,9 +7,13 @@ const CHANNEL_OXYGEN: int = 2
 const CHANNEL_LIGHT: int = 3
 const CHANNEL_SIGNAL: int = 4
 const CHANNEL_COUNT: int = 5
-const DIFFUSION: Array[float] = [0.08, 0.16, 0.12, 0.0, 0.05]
+const DIFFUSION: Array[float] = [0.01, 0.16, 0.12, 0.0, 0.05]
 ## 光照是环境照明快照，不参与化学扩散；Macro 的 Environment.q() 也是空间采样而非 PDE。
-const DECAY: Array[float] = [0.004, 0.002, 0.003, 0.0, 0.02]
+## v0.60：营养 0.004 → 0.0004（每秒 21% → 2.4%，原值让皿内营养 10 秒内耗尽，
+## 行为输入因此长期贴着 0，梯度也被抹平）；温度 0.002 → 0、氧 0.003 → 0
+## （环境温度与背景气体不凭空耗散，只有热传导/扩散；原值让 273 K 在 240 tick 内掉到 168 K，
+## 归一化后整片钳成 1.0，温度通道彻底失去区分度）；信号 0.02 → 0.004（保留「信息素会淡去」）。
+const DECAY: Array[float] = [0.0004, 0.0, 0.0, 0.0, 0.004]
 const COMPUTE_SOURCE: String = """
 #version 450
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;

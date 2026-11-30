@@ -85,6 +85,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/BehaviorSignalParityProbe.gd",
 	"res://tools/RenderCacheParityProbe.gd",
 	"res://tools/CollectInputsGridParityProbe.gd",
+	# v0.60.0：行为输入归一化闸门（营养峰必须可分辨、均匀温度必须归一化为 0、梯度为正）。
+	"res://tools/BehaviorInputProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -1077,8 +1079,8 @@ func _legacy_diffuse_cell(field: RefCounted, channel: int, x: int, y: int, befor
 	var mask: PackedByteArray = field.get("dish_mask") as PackedByteArray
 	var terrain: PackedByteArray = field.get("terrain_mask") as PackedByteArray
 	var source: PackedFloat32Array = (before_sources as Array)[channel] as PackedFloat32Array
-	var diffusion: Array[float] = [0.08, 0.16, 0.12, 0.0, 0.05]
-	var decay: Array[float] = [0.004, 0.002, 0.003, 0.0, 0.02]
+	var diffusion: Array = field.get_script().get_script_constant_map().get("DIFFUSION") as Array
+	var decay: Array = field.get_script().get_script_constant_map().get("DECAY") as Array
 	var advection_value: Vector2 = field.get("advection") as Vector2
 	var active_count: int = resolution * resolution
 	var active := func(index: int) -> bool:

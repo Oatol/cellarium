@@ -33,11 +33,16 @@ public:
 	// avoiding the per-tick CSR materialization that dominated behavior. Produces the
 	// exact same 8-channel inputs as collect_inputs_batch; bit-identical by construction
 	// since only integer neighbor counts are involved and no sort is required.
+	// v0.60.0: field_baseline / field_scale 把 5 个场通道归一化到网络的 -1..1 输入域。
+	// 场值是物理量（营养浓度、开尔文温度），直接 clamp 会把 273 K 钳成 1.0、把营养钳成常数，
+	// 8 个输入里 5 个因此恒为常数。传空数组时退回旧行为（baseline=0, scale=1）。
 	PackedFloat32Array collect_inputs_grid(const PackedFloat32Array &pos_x,
 			const PackedFloat32Array &pos_y, const PackedFloat32Array &energies,
 			const PackedByteArray &alive, const PackedByteArray &types,
 			const PackedFloat32Array &fields_flat, const PackedInt32Array &sample_indices,
-			double cell_size, double energy_max);
+			double cell_size, double energy_max,
+			const PackedFloat32Array &field_baseline = PackedFloat32Array(),
+			const PackedFloat32Array &field_scale = PackedFloat32Array());
 
 	// alive added so dead cells are excluded exactly as in GDScript build_collision_pairs_flat.
 	Dictionary resolve_collisions(const PackedFloat32Array &pos_x,
