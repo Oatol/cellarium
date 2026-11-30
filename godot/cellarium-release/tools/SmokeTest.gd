@@ -95,6 +95,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/BehaviorOutputProbe.gd",
 	# v0.64.0：滚动闸门（切向接触必须产生反向角速度并带动朝向）。
 	"res://tools/SpinRollProbe.gd",
+	# v0.66.0：趋化链路闸门（槽 8 必须承载营养梯度且前进输出跟随它）。
+	"res://tools/ChemotaxisProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -840,7 +842,9 @@ func _check_cell_behavior() -> bool:
 		return false
 	var parent_weights: PackedFloat32Array = first_cells.get("neural_weights").duplicate()
 	var child_index: int = int(first_cells.call("divide_cell", 0, 0.0, 1.0))
-	if child_index != 1 or first_cells.get("neural_weights").slice(56, 112) != parent_weights:
+	# v0.66.0：权重数随输入维度变化（56 → 64），不能硬编码。
+	var weight_count: int = int((cells_script.get_script_constant_map() as Dictionary).get("NEURAL_WEIGHT_COUNT", 64))
+	if child_index != 1 or first_cells.get("neural_weights").slice(weight_count, weight_count * 2) != parent_weights:
 		push_error("SmokeTest: divided cells must inherit identical neural weights")
 		return false
 	var next_cell: int = int(first_cells.call("append_cell", 0, Vector2(2, 0), 0.2, 0))

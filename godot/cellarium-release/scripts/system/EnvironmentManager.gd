@@ -60,6 +60,8 @@ var _field_samples: Array[PackedFloat32Array] = []
 var _field_samples_flat: PackedFloat32Array = PackedFloat32Array()
 ## v0.60：两组采样时缓存的「前方 − 脚下」营养梯度（每细胞一个，已归一化到 -1..1）。
 var _sample_gradient_flat: PackedFloat32Array = PackedFloat32Array()
+## v0.66.0：信号通道（4）的同款双点差分，进行为输入槽 9。
+var _sample_signal_gradient_flat: PackedFloat32Array = PackedFloat32Array()
 ## v0.42 诊断：批量采样准备分段累计耗时，只观测；不进 state hash / 存档。
 var diag_sample_calls: int = 0
 var diag_duplicate_usec: int = 0
@@ -293,14 +295,20 @@ func begin_field_sampling_indexed(positions: Array[Vector2], cell_indices: Array
 	diag_field_sample_usec += t3 - t2
 	# v0.60：两组位置（前 N 脚下 + 后 N 前方）时，缓存「前方 − 脚下」的营养梯度。
 	_sample_gradient_flat = PackedFloat32Array()
+	_sample_signal_gradient_flat = PackedFloat32Array()
 	var cell_count: int = _sample_cell_indices.size()
 	if cell_count > 0 and _field_samples_flat.size() == cell_count * FIELD_CHANNEL_COUNT * 2:
 		_sample_gradient_flat.resize(cell_count)
-		var inv_scale: float = 1.0 / maxf(BEHAVIOR_INPUT_SCALE[0], 1e-6)
+		_sample_signal_gradient_flat.resize(cell_count)
+		var inv_nutrient: float = 1.0 / maxf(BEHAVIOR_INPUT_SCALE[0], 1e-6)
+		var inv_signal: float = 1.0 / maxf(BEHAVIOR_INPUT_SCALE[4], 1e-6)
 		for i in range(cell_count):
-			var ahead: float = _field_samples_flat[(cell_count + i) * FIELD_CHANNEL_COUNT]
-			var here: float = _field_samples_flat[i * FIELD_CHANNEL_COUNT]
-			_sample_gradient_flat[i] = clampf((ahead - here) * inv_scale, -1.0, 1.0)
+			var ahead_nutrient: float = _field_samples_flat[(cell_count + i) * FIELD_CHANNEL_COUNT]
+			var here_nutrient: float = _field_samples_flat[i * FIELD_CHANNEL_COUNT]
+			_sample_gradient_flat[i] = clampf((ahead_nutrient - here_nutrient) * inv_nutrient, -1.0, 1.0)
+			var ahead_signal: float = _field_samples_flat[(cell_count + i) * FIELD_CHANNEL_COUNT + 4]
+			var here_signal: float = _field_samples_flat[i * FIELD_CHANNEL_COUNT + 4]
+			_sample_signal_gradient_flat[i] = clampf((ahead_signal - here_signal) * inv_signal, -1.0, 1.0)
 
 func sample_fields(position: Vector2) -> PackedFloat32Array:
 	var index: int = _sample_positions.find(position)
@@ -343,6 +351,10 @@ func get_field_samples_flat() -> PackedFloat32Array:
 ## 长度 = 活细胞数；两组采样未启用时为空数组。
 func get_field_gradient_flat() -> PackedFloat32Array:
 	return _sample_gradient_flat
+
+## v0.66.0：信号通道的梯度（前方 − 脚下，已归一化）。
+func get_signal_gradient_flat() -> PackedFloat32Array:
+	return _sample_signal_gradient_flat
 
 func get_field_sample_index_array(cell_count: int) -> PackedInt32Array:
 	# v0.45：_sample_index_by_cell 就是 _sample_cell_indices 的逆映射（sample_index → cell_index），

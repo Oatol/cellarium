@@ -4,6 +4,49 @@
 
 ---
 
+## v0.66.0 — 行为输入 8→10，梯度占独立槽（2026-11-30）
+
+**类型**：网络维度扩展。改 `CellNeural` / `CellSpatial` / `CellArray` / `CellBehavior` /
+`EnvironmentManager` / `OrganismManager`。**改 state hash**，`GNP1` 不动（它只编码
+loci/traits/dev_program，**不含神经权重**），`SCHEMA_VERSION` 保持 10。
+
+### 改动
+
+1. **输入 8 → 10**：槽 0–4 场、5 同类邻居、6 异类邻居、7 能量比、
+   **8 营养梯度**、**9 信号梯度**。权重 `10×4 + 4×6 = 64`（原 56）。
+2. **槽 1 恢复温度**：v0.60 为了腾位置把营养梯度塞进温度槽，现在梯度有自己的槽。
+3. **信号梯度**：`EnvironmentManager` 用同一套双点差分算出信号通道（4）的梯度。
+4. **`SENSE_LOOKAHEAD 0.6 → 1.6`**：前瞻距离必须**大于一个场网格格子**，
+   否则「前方」与「脚下」落在同一格、`sample_cells_flat` 的最近格采样给出相同值，
+   梯度恒为 0。32 分辨率 / 半径 200 的皿，一格 = 12.5 单位 = 1.56r，所以取 1.6r。
+
+### 效果
+
+- 梯度非零率从 **0/32 → 30/32**（前瞻距离修正前，`ChemotaxisProbe` 实测全 0）。
+- 手工接成「前进 = +2×槽 8」后 `corr(前进, 槽8) = 0.975` —— 链路完全通。
+- 输入分布（`BehaviorInputProbe`）：营养峰可分辨（1.0000 / −0.0080）、
+  均匀温度归一化为 0、旧行为仍把 273 K 钳成 1.0。
+
+### 闸门
+
+- 新增 `tools/ChemotaxisProbe.gd`（2 项：槽 8 必须承载梯度、前进输出必须跟随它），
+  已登记 manifest。
+- `NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、
+  `CollectInputsGridParityProbe 51390/0`（自动适配 10 通道）、
+  `SmokeTest SCRIPTS=112 FAILURES=0`、`BehaviorInputProbe 7/0`、
+  `LinkContactProbe 4/0`、`ContactBounceProbe 9/0`、`SpinRollProbe 3/0`、
+  `BehaviorOutputProbe 5/0`。
+
+### 注意
+
+- **旧存档不兼容**：`neural_weights` 每细胞从 56 个变 64 个。存档里的数组长度不匹配，
+  旧档需要重建（`SCHEMA_VERSION` 未升，因为数组长度不是 schema 的一部分，
+  但恢复时会读到旧长度）。
+- `ChemotaxisProbe` 的 `corr` 必须用**同一份 inputs** 重跑网络来算；
+  直接拿上一 tick 的 `_behavior_outputs_flat` 会因为朝向在 tick 间变化而错位（实测 0.315 vs 0.975）。
+
+---
+
 ## v0.65.0 — 连接阻尼改到速度级，约束参数回归（2026-11-30）
 
 **类型**：物理修正。改原生 `cell_spatial.cpp` 与 `CellPhysics.gd` 的连接阻尼分支。

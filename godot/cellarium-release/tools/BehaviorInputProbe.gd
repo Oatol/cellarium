@@ -5,6 +5,8 @@ extends SceneTree
 ## 运行：Godot console.exe --headless --path . --script res://tools/BehaviorInputProbe.gd
 
 const RESOLUTION: int = 32
+## v0.66.0：行为网络输入维度（8 → 10），下面按 cell_index * INPUT_COUNT 取通道。
+const INPUT_COUNT: int = 10
 const DISH_RADIUS: float = 256.0
 
 var _checks: int = 0
@@ -77,22 +79,22 @@ func _initialize() -> void:
 	var scale: PackedFloat32Array = PackedFloat32Array([0.05, 10.0, 0.10, 0.30, 0.20])
 	var norm_inputs: PackedFloat32Array = _inputs_at(native_spatial, field, positions, baseline, scale)
 	var near_nutrient: float = norm_inputs[0]
-	var far_nutrient: float = norm_inputs[8]
+	var far_nutrient: float = norm_inputs[INPUT_COUNT]
 	print("BEHAVIOR_INPUT: near_nutrient=%.4f far_nutrient=%.4f" % [near_nutrient, far_nutrient])
 	_check(near_nutrient > far_nutrient + 0.05, "nutrient peak must be distinguishable after normalization")
 	_check(near_nutrient > 0.0, "nutrient peak must map to a positive input")
 	# 温度：均匀 273 K、baseline 也是 273 → 归一化后恒 0（正确表达「没有温度梯度」）。
 	_check(absf(norm_inputs[1]) < 1e-4, "uniform temperature must normalize to 0, not 1.0 (got %.4f)" % norm_inputs[1])
-	_check(absf(norm_inputs[9]) < 1e-4, "uniform temperature must normalize to 0 at every cell")
+	_check(absf(norm_inputs[INPUT_COUNT + 1]) < 1e-4, "uniform temperature must normalize to 0 at every cell")
 
 	# 2) 旧行为（baseline=0、scale=1）：营养与温度都被钳成常数，二者无区分度。
 	var legacy_inputs: PackedFloat32Array = _inputs_at(native_spatial, field, positions,
 		PackedFloat32Array(), PackedFloat32Array())
 	print("BEHAVIOR_INPUT: legacy near=%.4f far=%.4f temp=%.4f" % [
-		legacy_inputs[0], legacy_inputs[8], legacy_inputs[1]])
+		legacy_inputs[0], legacy_inputs[INPUT_COUNT], legacy_inputs[1]])
 	# 旧行为下近处被钳到 1.0、远处是 0.9996 —— 差 0.0004，等于没有信息。
 	# 注意不能断言「完全相等」：clamp 只把超过 1 的钳住，基线以下的值原样保留。
-	_check(absf(legacy_inputs[0] - legacy_inputs[8]) < 0.01,
+	_check(absf(legacy_inputs[0] - legacy_inputs[INPUT_COUNT]) < 0.01,
 		"legacy clamp must leave both nutrient samples within 0.01 of each other (documents the bug)")
 	_check(absf(legacy_inputs[1] - 1.0) < 1e-4,
 		"legacy clamp must pin 273 K to 1.0 (documents the bug)")

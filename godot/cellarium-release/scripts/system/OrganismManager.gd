@@ -415,14 +415,17 @@ func advance_physics_tick(dt: float) -> void:
 				fields_flat, sample_indices, 64.0,
 				float(CELL_BEHAVIOR_SCRIPT.get_script_constant_map().get("ENERGY_INPUT_REFERENCE", 0.05)),
 				field_baseline, field_scale) as PackedFloat32Array
-			# v0.60：把「前方 − 脚下」的营养梯度写进输入槽 1（温度槽）。
-			# 单点浓度无法表达方向，实测只喂前瞻值时聚集比仍是 0.98；加了差分才可能趋化。
-			# 均匀皿里温度恒等于 baseline、该槽恒 0，代谢也不消费通道 1，故可安全借用。
+			# v0.66.0：梯度占用独立槽 8（营养）与 9（信号），不再借用温度槽。
+			# 单点浓度无法表达方向，必须给「前方 − 脚下」的差分才可能趋化。
 			if environment_manager != null:
 				var gradient: PackedFloat32Array = environment_manager.call("get_field_gradient_flat") as PackedFloat32Array
+				var signal_gradient: PackedFloat32Array = environment_manager.call("get_signal_gradient_flat") as PackedFloat32Array
 				var grad_count: int = mini(gradient.size(), cell_count)
 				for grad_index in range(grad_count):
-					inputs_grid[grad_index * 8 + 1] = gradient[grad_index]
+					inputs_grid[grad_index * 10 + 8] = gradient[grad_index]
+				var sig_count: int = mini(signal_gradient.size(), cell_count)
+				for sig_index in range(sig_count):
+					inputs_grid[sig_index * 10 + 9] = signal_gradient[sig_index]
 			perf_probe.call("end", "beh_collect")
 			perf_probe.call("begin", "beh_eval")
 			_behavior_outputs_flat = native_neural.call("evaluate_batch",
@@ -699,7 +702,10 @@ func _species_populations() -> Dictionary:
 ## 聚集比仍是 0.98（等于随机分布）。必须拿到「前方 − 脚下」的差分才能形成趋化。
 ## 差分写进输入槽 1（温度槽；均匀皿里温度恒 0、无信息，代谢也不消费该通道）。
 ## 位置贴到皿边时，前瞻点退回细胞自身位置，避免采到皿外恒 0。
-const SENSE_LOOKAHEAD: float = 0.6
+## v0.66.0：0.6 → 1.6。前瞻距离必须**大于一个场网格格子**，否则「前方」与「脚下」
+## 落在同一格、`sample_cells_flat` 的最近格采样给出相同值，梯度恒为 0。
+## 32 分辨率 / 半径 200 的皿，一格 = 12.5 单位 = 1.56r，所以取 1.6r（12.8）。
+const SENSE_LOOKAHEAD: float = 1.6
 
 func _field_sample_positions() -> Array[Vector2]:
 	# v0.42：直接读 SoA 列，避免每次采样对 1025 个细胞做动态 call("get_position")。
@@ -819,12 +825,14 @@ func _build_behavior_environment() -> Dictionary:
 	var field_baseline: PackedFloat32Array = PackedFloat32Array()
 	var field_scale: PackedFloat32Array = PackedFloat32Array()
 	var field_gradient: PackedFloat32Array = PackedFloat32Array()
+	var signal_gradient: PackedFloat32Array = PackedFloat32Array()
 	if environment_manager != null:
 		fields_flat = environment_manager.call("get_field_samples_flat")
 		sample_indices = environment_manager.call("get_field_sample_index_array", cell_count)
 		field_baseline = environment_manager.call("get_behavior_field_baseline") as PackedFloat32Array
 		field_scale = environment_manager.call("get_behavior_field_scale") as PackedFloat32Array
 		field_gradient = environment_manager.call("get_field_gradient_flat") as PackedFloat32Array
+		signal_gradient = environment_manager.call("get_signal_gradient_flat") as PackedFloat32Array
 	return {
 		"fields_by_cell": [],
 		"fields_flat": fields_flat,
@@ -832,6 +840,7 @@ func _build_behavior_environment() -> Dictionary:
 		"field_baseline": field_baseline,
 		"field_scale": field_scale,
 		"field_gradient": field_gradient,
+		"signal_gradient": signal_gradient,
 		"neighbor_offsets": neighbor_offsets,
 		"neighbor_values": neighbor_values,
 		"neighbors": [],

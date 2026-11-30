@@ -9,7 +9,8 @@ const ENERGY_INPUT_REFERENCE: float = 0.05
 ## 0.15 → 约 7 tick 达到 63%，有惯性但不会迟钝。
 ## 旧架构是「每 tick 直接把位置推 movement」，没有速度概念，所以转向瞬移、接触冲量被清零。
 const ACCEL_RESPONSE: float = 0.15
-const INPUT_COUNT: int = 8
+## v0.66.0：8 → 10（槽 8 营养梯度、槽 9 信号梯度；槽 1 恢复温度）。
+const INPUT_COUNT: int = 10
 const HIDDEN_COUNT: int = 4
 const OUTPUT_COUNT: int = 6
 const WEIGHT_COUNT: int = INPUT_COUNT * HIDDEN_COUNT + HIDDEN_COUNT * OUTPUT_COUNT
@@ -169,10 +170,13 @@ static func collect_inputs_into(
 				inputs[channel] = clampf(field_value, -1.0, 1.0)
 		elif not use_flat and channel < legacy_field_values.size():
 			inputs[channel] = clampf(float(legacy_field_values[channel]), -1.0, 1.0)
-	# v0.60：与 native 路径一致 —— 营养梯度覆盖输入槽 1（温度槽），单点浓度无法表达方向。
+	# v0.66.0：梯度占独立槽 8（营养）与 9（信号），槽 1 恢复温度。
 	var field_gradient: PackedFloat32Array = environment.get("field_gradient", PackedFloat32Array())
 	if cell_index < field_gradient.size():
-		inputs[1] = clampf(float(field_gradient[cell_index]), -1.0, 1.0)
+		inputs[8] = clampf(float(field_gradient[cell_index]), -1.0, 1.0)
+	var signal_gradient: PackedFloat32Array = environment.get("signal_gradient", PackedFloat32Array())
+	if cell_index < signal_gradient.size():
+		inputs[9] = clampf(float(signal_gradient[cell_index]), -1.0, 1.0)
 	var same_count: int = 0
 	var other_count: int = 0
 	var neighbor_offsets: PackedInt32Array = environment.get("neighbor_offsets", PackedInt32Array())

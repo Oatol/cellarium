@@ -19,7 +19,9 @@ public:
 	CellNeural() = default;
 	~CellNeural() override = default;
 
-	static constexpr int INPUT_COUNT = 8;
+	// v0.66.0：8 → 10。槽 0–4 场、5 同类邻居、6 异类邻居、7 能量比、
+	// 8 营养梯度（前方 − 脚下）、9 信号梯度。梯度不再借用温度槽（槽 1 恢复温度）。
+	static constexpr int INPUT_COUNT = 10;
 	static constexpr int HIDDEN_COUNT = 4;
 	static constexpr int OUTPUT_COUNT = 6;
 	static constexpr int WEIGHT_COUNT = INPUT_COUNT * HIDDEN_COUNT + HIDDEN_COUNT * OUTPUT_COUNT;

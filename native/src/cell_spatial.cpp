@@ -24,6 +24,9 @@ constexpr int CHANNEL_COUNT_FOR_SAMPLING = 5;
 // **必须与 `CellPhysics.LINK_LENGTH_RATIO` 相等** —— 0.15 是二进制精确值（0.1499999…），
 // 只要两边常量字面量一致、求和顺序一致，逐位 parity 就成立（`PhysicsStepParityProbe` 守着）。
 constexpr double kLinkLengthRatio = 0.15;
+// v0.66.0：行为网络输入维度（与 `CellNeural::INPUT_COUNT` 一致）。
+// 槽 0–4 场、5 同类邻居、6 异类邻居、7 能量比、8 营养梯度、9 信号梯度。
+constexpr int kBehaviorInputCount = 10;
 // Guard against pathologically sparse positions making the flat grid huge.
 constexpr int64_t MAX_FLAT_GRID_CELLS = 4'000'000;
 
@@ -180,12 +183,12 @@ PackedFloat32Array CellSpatial::collect_inputs_batch(const PackedFloat32Array &e
 		double energy_max) {
 	const int count = alive.size();
 	PackedFloat32Array inputs;
-	inputs.resize(count * 8);
+	inputs.resize(count * kBehaviorInputCount);
 	const bool use_flat = fields_flat.size() > 0 && sample_indices.size() > 0;
 	const bool use_csr = neighbor_offsets.size() > count;
 	const double emax = std::max(energy_max, 0.000001);
 	for (int cell_index = 0; cell_index < count; ++cell_index) {
-		const int out = cell_index * 8;
+		const int out = cell_index * kBehaviorInputCount;
 		for (int c = 0; c < 8; ++c) inputs.set(out + c, 0.0f);
 		int sample_index = -1;
 		if (use_flat && cell_index < sample_indices.size()) {
@@ -226,7 +229,7 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 		const PackedFloat32Array &field_baseline, const PackedFloat32Array &field_scale) {
 	const int count = alive.size();
 	PackedFloat32Array inputs;
-	inputs.resize(count * 8);
+	inputs.resize(count * kBehaviorInputCount);
 	// v0.45：内层逐次 inputs.set() 含 COW + 边界检查（1025 细胞 ×8 次）；
 	// 一次取裸指针直写，float32 舍入顺序与遍历语义完全不变，逐位等价。
 	// 与 v0.44 resolve_collisions 同款改法，由 spatial_parity / NativeParityProbe 双重闸门保证。
@@ -248,8 +251,8 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 	const double emax = std::max(energy_max, 0.000001);
 	const GridBuckets grid = GridBuckets::build(pos_x, pos_y, alive, count, cell_size);
 	for (int cell_index = 0; cell_index < count; ++cell_index) {
-		const int out = cell_index * 8;
-		for (int c = 0; c < 8; ++c) out_ptr[out + c] = 0.0f;
+		const int out = cell_index * kBehaviorInputCount;
+		for (int c = 0; c < kBehaviorInputCount; ++c) out_ptr[out + c] = 0.0f;
 		if (alive_ptr[cell_index] == 0) continue;
 		int sample_index = -1;
 		if (use_flat && cell_index < sample_indices.size()) {

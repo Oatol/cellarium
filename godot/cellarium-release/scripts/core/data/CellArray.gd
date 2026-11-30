@@ -3,7 +3,8 @@ extends RefCounted
 ## 连接端点使用全局 cell index，删除/压缩由后续主线程阶段处理。
 
 const MAX_LINKS_PER_CELL: int = 20
-const NEURAL_WEIGHT_COUNT: int = 56
+## v0.66.0：输入 8 → 10，权重 = 10×4 + 4×6 = 64。
+const NEURAL_WEIGHT_COUNT: int = 64
 const BEHAVIOR_OUTPUT_COUNT: int = 6
 ## v0.18.0：全局容量保护；与 §8.1 的 8000 细胞目标一致，与个体上限无关。
 const DEFAULT_MAX_CELL_CAPACITY: int = 8000
