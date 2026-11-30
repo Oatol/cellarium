@@ -24,6 +24,9 @@ const MAX_STEP_RADIUS_RATIO: float = 1.0
 ## v0.75.0：上一次 `project_to_dish` 里「位置非有限 → 强制复位」的细胞数。
 ## 正常应为 0；持续 > 0 说明还有路径在把位置写成 NaN/inf。
 static var last_reset_count: int = 0
+## v0.76.0：本 tick 第一个被强制复位的细胞详情（cell / 原位置 / 原速度 / 半径倍率）。
+## 用来定位「位置为什么会变成非有限值」—— 目前只有兜底没有源头。
+static var last_reset_detail: Dictionary = {}
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
 ## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b) + 2·link_l。
@@ -91,6 +94,7 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 	var use_vel: bool = vel_x.size() >= count and vel_y.size() >= count
 	var projected: int = 0
 	last_reset_count = 0
+	last_reset_detail = {}
 	for cell_index in range(count):
 		if alive[cell_index] == 0:
 			continue
@@ -121,6 +125,14 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 				vel_y[cell_index] = 0.0
 			projected += 1
 			last_reset_count += 1
+			if last_reset_detail.is_empty():
+				last_reset_detail = {
+					"cell": cell_index,
+					"pos": Vector2(px_value, py_value),
+					"vel": Vector2(float(vel_x[cell_index]), float(vel_y[cell_index])) if use_vel else Vector2.ZERO,
+					"scale": scale,
+					"length_squared": length_squared,
+				}
 			continue
 		if length_squared <= effective_radius * effective_radius:
 			continue

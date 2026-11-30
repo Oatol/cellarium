@@ -4,6 +4,48 @@
 
 ---
 
+## v0.76.0 — 复位详情诊断 + 探针改用真实分裂场景（2026-11-30）
+
+**类型**：诊断增强。不动模拟。
+
+### 背景
+
+v0.75.0 修掉圆环后，用户报告「细胞仍会瞬间出现在皿另一边，复位数最后到 50+，
+细胞一多、快速分裂时就触发」——说明**位置变非有限是常见事件，不是罕见路径**。
+
+### 发现：旧探针根本不分裂
+
+`NumericHealthProbe` 之前用空 `dev_program` 且**没设 `FLAG_GENE_MODE`**，
+所以细胞从不自主分裂，`reset_total` 恒 0 —— 探针验证的是一个不存在的场景。
+
+已改为：`FLAG_GENE_MODE | FLAG_GLUE_LINKS` + `division_mass 0.05` +
+`max_cells_per_organism = -1` + `solo_photo_modes()`。现在会一路分裂到容量 8000。
+
+### 新增诊断
+
+`CellPhysics.last_reset_detail`（static Dictionary）：本 tick **第一个**被强制复位的
+细胞的 `cell / pos / vel / scale / length_squared`。诊断里显示为：
+
+```
+本 tick 位置复位 3 个（>0 说明仍有 NaN/inf）
+  首个复位：cell #1234 pos(nan, nan) vel(nan, nan) scale 1.000 len² nan
+```
+
+NaN 会原样打印（`%.3f` 对 NaN 输出 `nan`），所以能直接判断是「位置 NaN」还是
+「位置极大导致 `length_squared` 溢出」。
+
+### 仍未定位
+
+探针跑 1800 tick / 8000 细胞仍然 `reset_total=0`，说明触发条件比「高密度 + 分裂」
+更窄。已排除的路径：
+
+- `magnitude` 有 `2r` 上限，`acc` 用 double 累加
+- `vel` 有 `1r` 钳制 + `isfinite` 清零
+- `_solve_links` 的 `rest` 有 `1e-6` 下限，`feature` 不会除零，`k` 被钳到 0.9
+- 撕裂阈值 `2.4 × rest` 保证 `distance` 不会远离到让 `correction` 爆掉
+
+---
+
 ## v0.75.0 — 修「复位位置画成圆环」+ 复位计数诊断（2026-11-30）
 
 **类型**：BUG 修复 + 诊断。改 `CellPhysics.project_to_dish`。

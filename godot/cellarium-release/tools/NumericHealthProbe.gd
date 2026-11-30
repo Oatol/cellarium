@@ -5,7 +5,7 @@ extends SceneTree
 ## 运行：Godot console.exe --headless --path . --script res://tools/NumericHealthProbe.gd
 
 const CELLS: int = 3000
-const TICKS: int = 240
+const TICKS: int = 600
 const DENSITY_RADIUS: float = 280.0
 
 var _checks: int = 0
@@ -34,13 +34,24 @@ func _initialize() -> void:
 	manager._ready()
 	var genome: RefCounted = genome_script.new() as RefCounted
 	genome.set("traits", PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0]))
-	genome.call("set_development_program", [])
+	# v0.76.0：必须开**自主分裂**才能复现用户报的 bug —— 之前用空 dev_program
+	# 且未设 FLAG_GENE_MODE，探针根本不分裂，所以 reset_total 恒 0。
+	var genome_constants: Dictionary = genome_script.get_script_constant_map()
+	genome.set("flags", int(genome_constants.get("FLAG_GENE_MODE", 2))
+		| int(genome_constants.get("FLAG_GLUE_LINKS", 1)))
+	genome.set("division_mass", 0.05)
+	genome.set("max_divisions", int(genome_constants.get("MAX_GENE_DIVISIONS", 8)))
+	genome.set("max_cells_per_organism", int(genome_constants.get("UNLIMITED_CELLS", -1)))
+	genome.call("set_modes", genome_script.call("solo_photo_modes"))
 	# 320 个细胞挤在半径 60 的圆里：初始重叠极深，正是触发速度爆炸的条件。
 	for i in range(CELLS):
 		var angle: float = float(i) * 2.399963229728653
 		var r: float = sqrt(float(i) / float(CELLS)) * DENSITY_RADIUS
-		manager.call("register_zygote", i + 1, i, -1, genome,
-			Vector2(cos(angle), sin(angle)) * r, 0.8, 0)
+		var spawned: int = int(manager.call("register_zygote", i + 1, i, -1, genome,
+			Vector2(cos(angle), sin(angle)) * r, 0.8, 0))
+		if spawned < 0:
+			print("NUMERIC_HEALTH: register_zygote failed at %d" % i)
+			break
 	var cells: RefCounted = manager.get("cells") as RefCounted
 	# v0.70.0：**不清零权重** —— 没有行为驱动力时，3000 个细胞挤在一起会互相锁死，
 	# 那是密度问题不是 bug。保留随机权重才能测出「有驱动力时的数值健康」。

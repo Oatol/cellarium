@@ -191,6 +191,7 @@ func _refresh_inspection() -> void:
 		"速度 (%.5f, %.5f) · 速率 %.5f" % [velocity.x, velocity.y, velocity.length()],
 		"前进意图 %.4f · 权重范数 %.3f" % [float(info.get("forward_intent", 0.0)), float(info.get("weight_norm", 0.0))],
 		"本 tick 位置复位 %d 个（>0 说明仍有 NaN/inf）" % int(info.get("physics_reset_count", 0)),
+		"  首个复位：%s" % _describe_reset(info.get("physics_reset_detail", {})),
 		"场采样："
 	]
 	lines.insert(3, "能量流(tick %d)：产能 +%.6f · 自身耗能 -%.6f" % [
@@ -229,3 +230,14 @@ func on_selection_cleared() -> void:
 func refresh_inspection() -> void:
 	_refresh_inspection()
 	on_selection_cleared()
+
+## v0.76.0：把复位详情压成一行，NaN/inf 会原样打印出来，便于判断是哪一类溢出。
+func _describe_reset(detail: Variant) -> String:
+	if not (detail is Dictionary) or (detail as Dictionary).is_empty():
+		return "无"
+	var d: Dictionary = detail
+	var pos_value: Vector2 = d.get("pos", Vector2.ZERO)
+	var vel_value: Vector2 = d.get("vel", Vector2.ZERO)
+	return "cell #%d pos(%.3f, %.3f) vel(%.4f, %.4f) scale %.3f len² %.3e" % [
+		int(d.get("cell", -1)), pos_value.x, pos_value.y, vel_value.x, vel_value.y,
+		float(d.get("scale", 1.0)), float(d.get("length_squared", 0.0))]
