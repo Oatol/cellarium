@@ -338,6 +338,19 @@ func get_live_inspection() -> Dictionary:
 			velocity = pos_now - Vector2(prev_x_values[index], prev_y_values[index])
 	base["velocity"] = velocity
 	base["distance_from_center"] = (base["position"] as Vector2).distance_to(dish_center)
+	# v0.73.0：行为侧诊断 —— 速度恒 0 时，要区分「没有驱动」还是「被接触力锁死」。
+	var intents: PackedFloat32Array = cells.get("behavior_intents")
+	var intent_base: int = index * 6
+	var forward_intent: float = float(intents[intent_base]) if intent_base < intents.size() else 0.0
+	base["forward_intent"] = forward_intent
+	var weight_values: PackedFloat32Array = cells.get("neural_weights")
+	var weight_start: int = index * 64
+	var norm_squared: float = 0.0
+	if weight_start + 64 <= weight_values.size():
+		for k in range(64):
+			var w: float = float(weight_values[weight_start + k])
+			norm_squared += w * w
+	base["weight_norm"] = sqrt(norm_squared)
 	base["radius"] = cell_radius
 	base["links"] = int(cells.get("cell_link_count")[index])
 	# v0.71.0：诊断「为什么没有连接」—— 黏附开关与连接上限直接决定建连是否发生。

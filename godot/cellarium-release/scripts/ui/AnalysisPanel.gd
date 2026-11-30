@@ -189,6 +189,7 @@ func _refresh_inspection() -> void:
 		"物种 #%d · 位置 (%.3f, %.3f) · 距皿心 %.2f" % [int(info.get("species_id", -1)), position.x, position.y,
 			float(info.get("distance_from_center", 0.0))],
 		"速度 (%.5f, %.5f) · 速率 %.5f" % [velocity.x, velocity.y, velocity.length()],
+		"前进意图 %.4f · 权重范数 %.3f" % [float(info.get("forward_intent", 0.0)), float(info.get("weight_norm", 0.0))],
 		"场采样："
 	]
 	lines.insert(3, "能量流(tick %d)：产能 +%.6f · 自身耗能 -%.6f" % [
