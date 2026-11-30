@@ -351,6 +351,7 @@ func get_live_inspection() -> Dictionary:
 			var w: float = float(weight_values[weight_start + k])
 			norm_squared += w * w
 	base["weight_norm"] = sqrt(norm_squared)
+	base["physics_reset_count"] = int(CELL_PHYSICS_SCRIPT.get("last_reset_count"))
 	base["radius"] = cell_radius
 	base["links"] = int(cells.get("cell_link_count")[index])
 	# v0.71.0：诊断「为什么没有连接」—— 黏附开关与连接上限直接决定建连是否发生。

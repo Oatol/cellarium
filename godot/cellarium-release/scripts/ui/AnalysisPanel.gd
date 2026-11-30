@@ -190,6 +190,7 @@ func _refresh_inspection() -> void:
 			float(info.get("distance_from_center", 0.0))],
 		"速度 (%.5f, %.5f) · 速率 %.5f" % [velocity.x, velocity.y, velocity.length()],
 		"前进意图 %.4f · 权重范数 %.3f" % [float(info.get("forward_intent", 0.0)), float(info.get("weight_norm", 0.0))],
+		"本 tick 位置复位 %d 个（>0 说明仍有 NaN/inf）" % int(info.get("physics_reset_count", 0)),
 		"场采样："
 	]
 	lines.insert(3, "能量流(tick %d)：产能 +%.6f · 自身耗能 -%.6f" % [

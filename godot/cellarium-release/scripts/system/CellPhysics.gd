@@ -21,6 +21,9 @@ const SPIN_DAMPING: float = 0.96
 ## （分裂出生距 0.2r 时尤其明显），冲量能把细胞一 tick 推出几十个半径、位置变 inf，
 ## 进而被皿壁投影钳到中心并「吸住」邻居。这个上限把速度钉在物理可解释的量级。
 const MAX_STEP_RADIUS_RATIO: float = 1.0
+## v0.75.0：上一次 `project_to_dish` 里「位置非有限 → 强制复位」的细胞数。
+## 正常应为 0；持续 > 0 说明还有路径在把位置写成 NaN/inf。
+static var last_reset_count: int = 0
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
 ## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b) + 2·link_l。
@@ -87,6 +90,7 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 	# 撞墙后速度仍指向墙外，细胞被永久压在边界上（贴墙不动）。
 	var use_vel: bool = vel_x.size() >= count and vel_y.size() >= count
 	var projected: int = 0
+	last_reset_count = 0
 	for cell_index in range(count):
 		if alive[cell_index] == 0:
 			continue
@@ -100,19 +104,23 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 		# 下面的 `<= r²` 判据为 false 进入分支，而 `normalized()` 对 inf/NaN 会退化成 (0,0)，
 		# 于是 `boundary = center` —— 细胞被钳在**正中心**，且速度仍爆炸，邻居被它吸住。
 		if not is_finite(length_squared):
-			# v0.70.0：复位到**半半径处的确定性方向**，而不是正中心 ——
-			# 复位到中心会让所有出问题的细胞叠在一起，密集区恰好在中点时依旧「卡住」。
-			# 用 cell_index 的黄金角保证确定性（不引入 RNG，hash 可复现）。
-			var reset_angle: float = float(cell_index) * 2.399963229728653
-			var reset_distance: float = effective_radius * 0.5
-			pos_x[cell_index] = center.x + cos(reset_angle) * reset_distance
-			pos_y[cell_index] = center.y + sin(reset_angle) * reset_distance
+			# v0.75.0：复位位置必须**均匀铺满整个皿**，不能落在固定半径上 ——
+			# 固定半径 + 黄金角均匀角度 = 等间距点状圆环（用户视频里那条弧线就是这么来的）。
+			# 面积均匀：`r = R·√u`，`u` 由 cell_index 派生的确定性伪随机给出（不引入 RNG）。
+			var seed_value: float = float(cell_index) * 0.7548776662466927
+			var u_radius: float = seed_value - floorf(seed_value)
+			var u_angle: float = seed_value * 2.399963229728653
+			var u_angle_frac: float = u_angle - floorf(u_angle)
+			var reset_distance: float = effective_radius * sqrt(u_radius)
+			pos_x[cell_index] = center.x + cos(u_angle_frac * TAU) * reset_distance
+			pos_y[cell_index] = center.y + sin(u_angle_frac * TAU) * reset_distance
 			prev_x[cell_index] = pos_x[cell_index]
 			prev_y[cell_index] = pos_y[cell_index]
 			if use_vel:
 				vel_x[cell_index] = 0.0
 				vel_y[cell_index] = 0.0
 			projected += 1
+			last_reset_count += 1
 			continue
 		if length_squared <= effective_radius * effective_radius:
 			continue

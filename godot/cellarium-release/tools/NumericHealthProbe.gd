@@ -55,6 +55,8 @@ func _initialize() -> void:
 	cells.set("neural_weights", weights)
 	var non_finite: int = 0
 	var pinned_at_center: int = 0
+	var reset_total: int = 0
+	var reset_ticks: int = 0
 	# v0.70.0：同时跟踪「连续静止」—— 位置几乎不变才算真的卡住，
 	# 单纯停在中心可能只是被四周邻居压出的力学平衡。
 	var previous_x: PackedFloat32Array = PackedFloat32Array()
@@ -80,6 +82,10 @@ func _initialize() -> void:
 		previous_y = cur_y.duplicate()
 		if tick % 10 == 0:
 			non_finite += _count_non_finite(cells)
+		var reset_now: int = int((load("res://scripts/system/CellPhysics.gd") as Script).get("last_reset_count"))
+		if reset_now > 0:
+			reset_total += reset_now
+			reset_ticks += 1
 	# v0.70.0：只统计「在皿内、且不在边界」的静止细胞 —— 贴墙静止是正常物理，
 	# 用户报的 bug 是「中心」卡住，所以要排除边界。
 	var stuck: int = 0
@@ -108,8 +114,10 @@ func _initialize() -> void:
 			continue
 		alive_count += 1
 		max_radius = maxf(max_radius, sqrt(pos_x[i] * pos_x[i] + pos_y[i] * pos_y[i]))
-	print("NUMERIC_HEALTH: cells=%d alive=%d non_finite=%d final_non_finite=%d pinned=%d stuck=%d max_radius=%.1f" % [
-		int(cells.call("size")), alive_count, non_finite, final_non_finite, pinned_at_center, stuck, max_radius])
+	print("NUMERIC_HEALTH: cells=%d alive=%d non_finite=%d final_non_finite=%d pinned=%d stuck=%d reset_total=%d reset_ticks=%d max_radius=%.1f" % [
+		int(cells.call("size")), alive_count, non_finite, final_non_finite, pinned_at_center, stuck,
+		reset_total, reset_ticks, max_radius])
+	_check(reset_total == 0, "no position may need force-reset (%d resets over %d ticks)" % [reset_total, reset_ticks])
 	_check(final_non_finite == 0, "no cell may hold NaN/inf position (%d found)" % final_non_finite)
 	# 停在中心本身可能是力学平衡；真正的 bug 是「连续 30 tick 一动不动」。
 	var stuck_limit: int = maxi(1, alive_count / 20)
