@@ -79,13 +79,21 @@ public:
 	// （= 0.25r），使力在「连接静息距」而非相切距归零 —— 与位置约束同目标，
 	// 这样位置投影被移除后连接对不会被压扁（v0.61.0 的效果得以保留）。
 	// 刚度按调和平均分配（Cell Lab 同式），质量 ∝ scale²。
+	// v0.64.0: 返回 count*3 交错（fx, fy, spin_impulse）。第三分量是角速度增量：
+	// 接触点的切向相对速度按「滚动无滑」目标 `spin_target = -v_tan / r` 松弛，
+	// 于是被推着走的细胞会滚起来。prev_x/prev_y/spin 传空数组时 spin_impulse 恒为 0，
+	// 退回 v0.63 的纯平移行为。
 	PackedFloat32Array accumulate_contact_forces(const PackedFloat32Array &pos_x,
 			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
 			const PackedFloat32Array &radius_scales,
 			const PackedFloat32Array &stiffnesses, double cell_radius, double cell_size,
 			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 			double contact_stiffness, double dt,
-			double link_gap_ratio = 0.4, double link_length_ratio = 0.15);
+			double link_gap_ratio = 0.4, double link_length_ratio = 0.15,
+			const PackedFloat32Array &prev_x = PackedFloat32Array(),
+			const PackedFloat32Array &prev_y = PackedFloat32Array(),
+			const PackedFloat32Array &spin = PackedFloat32Array(),
+			double spin_coupling = 0.15);
 
 	// v0.34.0: exact port of CellPhysics.step() Verlet integration plus
 	// _solve_links() constraint iterations. Side-effect-free; returns new arrays.
@@ -108,7 +116,12 @@ public:
 			double velocity_damping, double tear_ratio, double rotation_gain,
 			double rotation_max_step,
 			const PackedFloat32Array &impulse_x = PackedFloat32Array(),
-			const PackedFloat32Array &impulse_y = PackedFloat32Array());
+			const PackedFloat32Array &impulse_y = PackedFloat32Array(),
+			const PackedFloat32Array &spin_impulse = PackedFloat32Array(),
+			const PackedFloat32Array &spin = PackedFloat32Array(),
+			double spin_damping = 0.96,
+			const PackedFloat32Array &vel_x = PackedFloat32Array(),
+			const PackedFloat32Array &vel_y = PackedFloat32Array());
 
 	// v0.52.1: 每 tick 由当前半径派生连接的静止长度。Cell Lab 的静止目标不是常量，
 	// 而是「两侧端点重合」：端点位于中心 + (r − gap_ratio·min(r_a,r_b)) 沿连接方向，

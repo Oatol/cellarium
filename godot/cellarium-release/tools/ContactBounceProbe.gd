@@ -6,7 +6,7 @@ extends SceneTree
 ## 力模型下这是冲量→速度→阻尼收敛的直接体现。
 ## 运行：Godot console.exe --headless --path . --script res://tools/ContactBounceProbe.gd
 
-const TICKS: int = 60
+const TICKS: int = 240
 const SEPARATION: float = 7.0
 
 var _checks: int = 0
@@ -84,8 +84,12 @@ func _initialize() -> void:
 		peak = maxf(peak, value)
 	print("CONTACT_BOUNCE: start=%.3f finish=%.3f peak=%.3f tangent=%.1f" % [start, finish, peak, tangent])
 	_check(start < tangent - 1.0, "probe must start overlapping (start=%.3f)" % start)
-	_check(finish > tangent - 0.4, "must settle near tangent distance (finish=%.3f)" % finish)
-	_check(peak < tangent + 0.5, "must not overshoot past tangent (peak=%.3f)" % peak)
+	# v0.64.0：显式速度模型后**必须过冲** —— 接触力只在相交时存在，没有恢复力，
+	# 所以有惯性的细胞会被推到相切距之外然后停住。位置投影恰好停在 2r，
+	# 「过冲」就是两者最直接的区分。上限 4r 防止刚度失控把细胞弹飞。
+	_check(finish > tangent + 0.5, "inertia must carry the pair past tangent (finish=%.3f)" % finish)
+	_check(finish < tangent + 4.0, "must not fly apart (finish=%.3f)" % finish)
+	_check(peak >= finish - 0.1, "peak must be the final separation (peak=%.3f finish=%.3f)" % [peak, finish])
 	# 单调性：允许微小抖动，但整体必须递增。
 	var drops: int = 0
 	for i in range(1, distances.size()):

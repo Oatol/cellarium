@@ -35,7 +35,11 @@ const DIVISION_TICK_ARRAY_NAMES: Array[String] = ["cell_division_tick"]
 
 ## v0.29.0：schema 1–7 没有细胞朝向；恢复时朝向填 0。
 ## v0.55.0：连接改存两侧局部角（`link_local_a/b`），世界角不再持久化。
-const LINK_DIRECTION_ARRAY_NAMES: Array[String] = ["cell_orientation"]
+## v0.64.0：`cell_spin` 是物理角速度，属于确定性状态。旧档缺该数组时恢复为 0（无旋转）。
+## v0.64.0：`cell_spin` 角速度、`cell_vel_x/y` 显式平动速度，都是确定性状态。
+## 旧档缺这些数组时恢复为 0（无旋转、无速度）。
+const LINK_DIRECTION_ARRAY_NAMES: Array[String] = [
+	"cell_orientation", "cell_spin", "cell_vel_x", "cell_vel_y"]
 const LINK_LOCAL_ARRAY_NAMES: Array[String] = ["link_local_a", "link_local_b"]
 
 ## v0.52.1：schema 1–8 没有连接静止长度偏移；恢复时按旧 `link_rest_length` 反推（见 apply_snapshot）。

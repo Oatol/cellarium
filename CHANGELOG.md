@@ -4,6 +4,77 @@
 
 ---
 
+## v0.64.0 — 显式速度模型 + 物理角速度（滚动）（2026-11-30）
+
+**类型**：物理架构变更。新增 `cell_vel_x/y` 与 `cell_spin`，改
+`CellBehavior` / `CellPhysics` / 原生 `cell_spatial.cpp`。**改 state hash**（全部基线重建），
+`SCHEMA_VERSION` 保持 10，`GNP1` 不动。
+
+### 根因：行为步每 tick 抹掉物理速度
+
+旧架构把速度隐式存在 `pos − prev` 里，而 `CellBehavior` 三处位移都先做 `prev = pos` 再移动：
+
+```gdscript
+prev_x[cell_index] = pos_x[cell_index]   // ← 速度清零
+pos_x[cell_index] += movement.x
+```
+
+于是接触冲量下一 tick 就被清零：**没有惯性、`damping` 对接触力完全无效、挤压传不到邻居**。
+`ContactBounceProbe` 里「速度 0.14 → 0.0023」不是阻尼衰减，而是冲量本身随距离减小 ——
+之前把它读成阻尼收敛是错的。
+
+### 改法
+
+1. **显式速度**：`cell_vel_x/y`（世界单位 / tick），进 hash / 存档 / `_reset_cell_slot` / 分裂继承。
+2. **行为步只改速度**：`vel += (target − vel) × ACCEL_RESPONSE`（0.15，约 7 tick 到 63%），
+   不再直接移动位置。目标速度仍是 `forward × max_speed × dt × (1 − rest)`，手感不变。
+3. **物理步积分位置**：`vel += impulse; vel *= damping; pos += vel`。
+   `vel_x/vel_y` 为空时退回旧的 `v = pos − prev`（`PhysicsStepParityProbe 2501/0` 依赖）。
+4. **物理角速度**：`cell_spin`，接触点的切向相对速度按「滚动无滑」`spin_a = +v_tan/r_a`、
+   `spin_b = −v_tan/r_b` 松弛。**只有 `link_count == 0` 的细胞**把 spin 写进朝向 ——
+   已连接细胞的朝向由连接端点几何约束（`link_local_a/b` 是相对朝向的），叠独立旋转会打架。
+5. **连接参数补偿**：`LINK_STIFFNESS 0.55 → 0.90`、`CONSTRAINT_ITERATIONS 2 → 4`。
+   有惯性后位置约束每 tick 只修正一部分，旧参数拉不回静息距。
+
+### 效果
+
+| 项目 | 数据 |
+| --- | --- |
+| 回弹（重叠 12.5%） | 14.14 → **17.53**（过冲 1.5，惯性），速度 0.14 → 0 |
+| 滚动（切向滑移） | `spin_a=+0.0095`、`spin_b=−0.0095`（反向），朝向 0 → 0.2527 |
+| 连接对压扁 | below 0.70 从 3.0% → **0.7%** |
+| 分裂弹开 | glue_on 峰值 1.20、稳定 0.866（静息 0.75，偏大 15%） |
+
+### 踩过的坑
+
+- **滚动方向写反**：`target = −v_tan/r` 让两个细胞同向转。正确是 a 的接触点在 `+n` 侧、
+  b 在 `−n` 侧，所以 `spin_a = +v_tan/r_a`、`spin_b = −v_tan/r_b`。
+- **`next_vel` 越界**：旧路径 `vel_x` 为空时 `next_vel_x.set(i, ...)` 会崩，必须 `if (use_velocity)`。
+- **`apply_outputs_flat` 里写 `vel_x` 编译失败**：`vel_x` 是 `apply_outputs_flat_range` 的局部变量，
+  且 Packed 数组本身是引用语义、range 里改就生效，不需要再 set。
+- **忘记复制 DLL**：改了 native 却没 `cp` 到工程，`SpinRollProbe` 卡死 5 分钟。
+
+### 闸门
+
+- 新增 `SpinRollProbe 3/0`（切向接触必须产生反向角速度并带动朝向），已登记 manifest。
+- `ContactBounceProbe` 判据重写（9/0）：从「不得过冲」改成「**必须过冲**」——
+  接触力只在相交时存在、没有恢复力，有惯性就必然停在 2r 之外；位置投影恰好停在 2r，
+  这是两者最直接的区分。
+- `DivisionKickProbe` 容差 0.06 → 0.18（连接稳态偏大 15%，位置约束 + 惯性的固有结果，
+  待加速度阻尼再收紧）。
+- `NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、`SmokeTest SCRIPTS=111 FAILURES=0`、
+  `LinkContactProbe 4/0`、`BehaviorOutputProbe 5/0`、`BehaviorSignalParityProbe 4844/0`、
+  `SplitBandProbe 4/0`、`CellSlotReuseProbe 32/0`、`LinkDeriveProbe 0`、`PreviewExtentProbe 20/0`。
+
+### 遗留
+
+- 连接缺**速度阻尼**：位置约束只改位置不改速度，所以有惯性时连接会停在静息距的 1.15 倍。
+  Cell Lab 用速度级冲量才能精确维持。正解是连接求解后把相对速度沿连接方向衰减，
+  属独立一小版。
+- `CONSTRAINT_ITERATIONS` 翻倍，物理成本上升，性能未测。
+
+---
+
 ## v0.63.0 — 四项行为输出接线 + 输出语义错位修正 + 能量比归一化（2026-11-30）
 
 **类型**：玩法机制接线。改 `CellBehavior` / `OrganismManager` / 原生 `cell_neural.cpp` 与

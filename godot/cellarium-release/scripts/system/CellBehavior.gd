@@ -5,6 +5,10 @@ extends RefCounted
 ## 归一化后恒在 0.035 附近（std 0.007），8 个输入里又少一个有区分度的。
 ## 取分裂阈值典型值 0.05：饱食（0.05）满格、饥饿（0.01）为 0.2。
 const ENERGY_INPUT_REFERENCE: float = 0.05
+## v0.64.0：速度向目标值松弛的响应系数（每 tick 靠拢比例）。
+## 0.15 → 约 7 tick 达到 63%，有惯性但不会迟钝。
+## 旧架构是「每 tick 直接把位置推 movement」，没有速度概念，所以转向瞬移、接触冲量被清零。
+const ACCEL_RESPONSE: float = 0.15
 const INPUT_COUNT: int = 8
 const HIDDEN_COUNT: int = 4
 const OUTPUT_COUNT: int = 6
@@ -271,6 +275,8 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
+	var vel_x: PackedFloat32Array = cells.get("cell_vel_x")
+	var vel_y: PackedFloat32Array = cells.get("cell_vel_y")
 	var use_thrust: bool = thrust.size() >= last * 2
 	for cell_index in range(first, last):
 		if alive[cell_index] == 0:
@@ -286,11 +292,11 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 		# 与 Cell Lab 的「负信号 = 反向」不同，静止没有反向语义。
 		var rest: float = clampf(outputs[start + 5], 0.0, 1.0)
 		var speed: float = forward * max_speed * dt * (1.0 - rest)
-		var movement: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
-		prev_x[cell_index] = pos_x[cell_index]
-		prev_y[cell_index] = pos_y[cell_index]
-		pos_x[cell_index] += movement.x
-		pos_y[cell_index] += movement.y
+		var target: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
+		# v0.64.0：只改速度，位置由物理步积分（`pos += vel`）。旧写法直接改 pos
+		# 并把 prev 设成 pos，导致速度每 tick 被清零。
+		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * ACCEL_RESPONSE
+		vel_y[cell_index] = float(vel_y[cell_index]) + (target.y - float(vel_y[cell_index])) * ACCEL_RESPONSE
 
 ## 与 apply_outputs 等价，但输入是扁平输出数组，避免每个细胞一个临时 PackedFloat32Array。
 static func apply_outputs_flat(
@@ -373,6 +379,8 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
+	var vel_x: PackedFloat32Array = cells.get("cell_vel_x")
+	var vel_y: PackedFloat32Array = cells.get("cell_vel_y")
 	var count: int = alive.size()
 	var use_thrust: bool = thrust.size() >= count * 2
 	for cell_index in range(count):
@@ -391,16 +399,17 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 		if start + 5 < intents.size():
 			rest = clampf(intents[start + 5], 0.0, 1.0)
 		var speed: float = forward * max_speed * dt * (1.0 - rest)
-		var movement: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
-		prev_x[cell_index] = pos_x[cell_index]
-		prev_y[cell_index] = pos_y[cell_index]
-		pos_x[cell_index] += movement.x
-		pos_y[cell_index] += movement.y
+		var target: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
+		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * ACCEL_RESPONSE
+		vel_y[cell_index] = float(vel_y[cell_index]) + (target.y - float(vel_y[cell_index])) * ACCEL_RESPONSE
 	cells.set("cell_orientation", orientations)
 	cells.set("cell_pos_x", pos_x)
 	cells.set("cell_pos_y", pos_y)
 	cells.set("cell_prev_x", prev_x)
 	cells.set("cell_prev_y", prev_y)
+	# v0.64.0：速度由行为步写、物理步积分位置。
+	cells.set("cell_vel_x", vel_x)
+	cells.set("cell_vel_y", vel_y)
 	return true
 
 static func snapshot_intents(cells: RefCounted) -> PackedFloat32Array:

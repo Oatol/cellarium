@@ -93,6 +93,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/ContactBounceProbe.gd",
 	# v0.63.0：四项非前进/转向输出闸门（攻击掉血、吞噬提速、分泌进通道 4、静止停位移）。
 	"res://tools/BehaviorOutputProbe.gd",
+	# v0.64.0：滚动闸门（切向接触必须产生反向角速度并带动朝向）。
+	"res://tools/SpinRollProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",

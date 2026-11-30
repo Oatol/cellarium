@@ -53,6 +53,16 @@ var cell_division_tick: PackedInt32Array = PackedInt32Array()
 ## v0.29.0：细胞朝向（世界弧度），来自 Cell Lab `Cell.k`；用于分裂旧连接重分配、
 ## FLAGELLOCYTE 后向连接校验，以及 v0.55.0 起的连接端点方向。进 hash/存档。
 var cell_orientation: PackedFloat32Array = PackedFloat32Array()
+## v0.64.0：物理角速度（rad/tick）。与 `cell_orientation` 分开存：
+## 朝向是「当前角度」（行为转向 + 物理旋转都写它），spin 是「角速度」。
+## 只有 `cell_link_count == 0` 的细胞积分 spin —— 已连接细胞的朝向由连接端点几何约束，
+## 再叠一个独立旋转没有物理意义（用户 2026-11-30 决策）。
+var cell_spin: PackedFloat32Array = PackedFloat32Array()
+## v0.64.0：显式平动速度（世界单位 / tick）。旧架构把速度隐式存在 `pos − prev` 里，
+## 但行为步每 tick 先把 `prev = pos`，于是接触冲量下一 tick 就被清零 —— 没有惯性、
+## `damping` 失效、挤压传不到邻居。改为显式速度后：行为步只改速度，物理步积分位置。
+var cell_vel_x: PackedFloat32Array = PackedFloat32Array()
+var cell_vel_y: PackedFloat32Array = PackedFloat32Array()
 ## v0.55.0：连接改存**两侧各自局部角**（Cell Lab `AdhesinLink.c/.d`）：
 ##   `link_local_a = 建连方向(a→b) − 细胞 a 的朝向`
 ##   `link_local_b = 建连方向(b→a) − 细胞 b 的朝向`
@@ -108,6 +118,9 @@ func append_cell(org_id: int, position: Vector2, energy: float, type_id: int = 0
 	cell_telomere.append(-1)
 	cell_division_tick.append(-2)
 	cell_orientation.append(0.0)
+	cell_spin.append(0.0)
+	cell_vel_x.append(0.0)
+	cell_vel_y.append(0.0)
 	return index
 
 ## v0.55.0：把死亡槽位重置为一个全新的细胞。字段集合必须与 `append_cell` 的追加分支
@@ -143,6 +156,9 @@ func _reset_cell_slot(index: int, org_id: int, position: Vector2, energy: float,
 	cell_telomere[index] = -1
 	cell_division_tick[index] = -2
 	cell_orientation[index] = 0.0
+	cell_spin[index] = 0.0
+	cell_vel_x[index] = 0.0
+	cell_vel_y[index] = 0.0
 
 ## v0.55.0：还有没有可用槽位（复用栈非空，或数组尚未长到容量）。
 func has_free_slot() -> bool:
@@ -197,6 +213,11 @@ func divide_cell(index: int, angle: float, separation: float = 1.0) -> int:
 	cell_telomere[child_index] = cell_telomere[index]
 	cell_division_tick[child_index] = cell_division_tick[index]
 	cell_orientation[child_index] = cell_orientation[index]
+	# v0.64.0：子代继承母细胞的角速度（分裂不改变转动状态）。
+	cell_spin[child_index] = cell_spin[index]
+	# v0.64.0：子代继承母细胞的平动速度（分裂不改变动量）。
+	cell_vel_x[child_index] = cell_vel_x[index]
+	cell_vel_y[child_index] = cell_vel_y[index]
 	return child_index
 
 func get_position(index: int) -> Vector2:

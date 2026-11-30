@@ -538,10 +538,12 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 		const PackedFloat32Array &stiffnesses, double cell_radius, double cell_size,
 		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 		double contact_stiffness, double dt,
-		double link_gap_ratio, double link_length_ratio) {
+		double link_gap_ratio, double link_length_ratio,
+		const PackedFloat32Array &prev_x, const PackedFloat32Array &prev_y,
+		const PackedFloat32Array &spin, double spin_coupling) {
 	const int count = alive.size();
 	PackedFloat32Array forces;
-	forces.resize(count * 2);
+	forces.resize(count * 3);
 	forces.fill(0.0f);
 	if (count <= 0) return forces;
 	const float *px = pos_x.ptr();
@@ -569,7 +571,14 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 	float *out = forces.ptrw();
 	// v0.62.0：用 double 累加、最后一次转 float32。逐元素 `float += float` 与 GDScript 的
 	// `double - double → float32` 舍入不同，会让 NativeParityProbe 在第一个 tick 就分叉。
-	std::vector<double> acc(static_cast<size_t>(count) * 2, 0.0);
+	// 第三分量是角速度增量（滚动无滑松弛），前两分量仍是平移冲量。
+	const bool use_spin = prev_x.size() >= count && prev_y.size() >= count
+			&& spin.size() >= count;
+	const float *prev_x_ptr = use_spin ? prev_x.ptr() : nullptr;
+	const float *prev_y_ptr = use_spin ? prev_y.ptr() : nullptr;
+	const float *spin_ptr = use_spin ? spin.ptr() : nullptr;
+	const double spin_gain = spin_coupling > 0.0 ? spin_coupling : 0.15;
+	std::vector<double> acc(static_cast<size_t>(count) * 3, 0.0);
 	const double k_contact = contact_stiffness > 0.0 ? contact_stiffness : 1.0;
 	const double step_dt = dt > 0.0 ? dt : (1.0 / 60.0);
 	for (int a = 0; a < count; ++a) {
@@ -613,13 +622,30 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 			const double mass_b = scale_b * scale_b;
 			// 方向：a 沿 -(b−a) 被推、b 沿 +(b−a) 被推，即**互相远离**。
 			// （Cell Lab `cell.g += (x_self − x_other) * dA`，dA 在相交时为正。）
-			acc[static_cast<size_t>(a) * 2 + 0] -= nx * magnitude / mass_a;
-			acc[static_cast<size_t>(a) * 2 + 1] -= ny * magnitude / mass_a;
-			acc[static_cast<size_t>(b) * 2 + 0] += nx * magnitude / mass_b;
-			acc[static_cast<size_t>(b) * 2 + 1] += ny * magnitude / mass_b;
+			acc[static_cast<size_t>(a) * 3 + 0] -= nx * magnitude / mass_a;
+			acc[static_cast<size_t>(a) * 3 + 1] -= ny * magnitude / mass_a;
+			acc[static_cast<size_t>(b) * 3 + 0] += nx * magnitude / mass_b;
+			acc[static_cast<size_t>(b) * 3 + 1] += ny * magnitude / mass_b;
+			if (use_spin) {
+				// 接触点的切向相对速度（法向 n 的垂直方向）。滚动无滑时角速度应为
+				// `-v_tan / r`；这里只做松弛，避免接触瞬间角速度跳变。
+				const double rvx = (static_cast<double>(px[b]) - static_cast<double>(prev_x_ptr[b]))
+						- (static_cast<double>(px[a]) - static_cast<double>(prev_x_ptr[a]));
+				const double rvy = (static_cast<double>(py[b]) - static_cast<double>(prev_y_ptr[b]))
+						- (static_cast<double>(py[a]) - static_cast<double>(prev_y_ptr[a]));
+				const double v_tan = rvx * (-ny) + rvy * nx;
+				// 滚动无滑：接触点切向速度相等。n 从 a 指向 b、t = (-ny, nx)，
+				// a 的接触点在 +n 侧、b 在 -n 侧，故 `spin_a = +v_tan/r_a`、`spin_b = −v_tan/r_b`。
+				const double target_a = (r1 > 1e-6) ? v_tan / r1 : 0.0;
+				const double target_b = (r2 > 1e-6) ? -v_tan / r2 : 0.0;
+				acc[static_cast<size_t>(a) * 3 + 2] +=
+						(target_a - static_cast<double>(spin_ptr[a])) * spin_gain;
+				acc[static_cast<size_t>(b) * 3 + 2] +=
+						(target_b - static_cast<double>(spin_ptr[b])) * spin_gain;
+			}
 		});
 	}
-	for (int i = 0; i < count * 2; ++i) {
+	for (int i = 0; i < count * 3; ++i) {
 		out[i] = static_cast<float>(acc[static_cast<size_t>(i)]);
 	}
 	return forces;
@@ -637,33 +663,79 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		double stiffness, double harden_gain, double harden_ratio,
 		double velocity_damping, double tear_ratio, double rotation_gain,
 		double rotation_max_step,
-		const PackedFloat32Array &impulse_x, const PackedFloat32Array &impulse_y) {
+		const PackedFloat32Array &impulse_x, const PackedFloat32Array &impulse_y,
+		const PackedFloat32Array &spin_impulse, const PackedFloat32Array &spin,
+		double spin_damping,
+		const PackedFloat32Array &vel_x, const PackedFloat32Array &vel_y) {
 	PackedFloat32Array next_pos_x = pos_x;
 	PackedFloat32Array next_pos_y = pos_y;
 	PackedFloat32Array next_prev_x = prev_x;
 	PackedFloat32Array next_prev_y = prev_y;
 	PackedFloat32Array next_orientation = orientations;
+	PackedFloat32Array next_spin = spin;
+	PackedFloat32Array next_vel_x = vel_x;
+	PackedFloat32Array next_vel_y = vel_y;
 	const int count = alive.size();
 	// v0.62.0：接触力模型的冲量入口。数组为空时完全退回旧的「无外力」积分，
 	// 旧的 state hash 与 `PhysicsStepParityProbe` 的语义都不变。
 	const bool use_impulse = impulse_x.size() >= count && impulse_y.size() >= count;
 	const float *impulse_x_ptr = use_impulse ? impulse_x.ptr() : nullptr;
 	const float *impulse_y_ptr = use_impulse ? impulse_y.ptr() : nullptr;
+	// v0.64.0：显式速度模型。`vel_x/vel_y` 非空时走「速度积分」——
+	// 速度由行为步写、物理步只做 `vel += impulse; vel *= damping; pos += vel`。
+	// 空数组退回旧的 Verlet 式 `v = pos − prev`（`PhysicsStepParityProbe` 依赖）。
+	const bool use_velocity = vel_x.size() >= count && vel_y.size() >= count;
+	const float *vel_x_ptr = use_velocity ? vel_x.ptr() : nullptr;
+	const float *vel_y_ptr = use_velocity ? vel_y.ptr() : nullptr;
 	for (int i = 0; i < count; ++i) {
 		if (alive[i] == 0) continue;
 		const double x = static_cast<double>(next_pos_x[i]);
 		const double y = static_cast<double>(next_pos_y[i]);
-		double vx = x - static_cast<double>(next_prev_x[i]);
-		double vy = y - static_cast<double>(next_prev_y[i]);
+		double vx;
+		double vy;
+		if (use_velocity) {
+			vx = static_cast<double>(vel_x_ptr[i]);
+			vy = static_cast<double>(vel_y_ptr[i]);
+		} else {
+			vx = x - static_cast<double>(next_prev_x[i]);
+			vy = y - static_cast<double>(next_prev_y[i]);
+		}
 		if (use_impulse) {
 			// 冲量已是「每 tick 的速度增量」（调用方已除以质量），这里只做加法。
 			vx += static_cast<double>(impulse_x_ptr[i]);
 			vy += static_cast<double>(impulse_y_ptr[i]);
 		}
+		vx *= damping;
+		vy *= damping;
 		next_prev_x.set(i, static_cast<float>(x));
 		next_prev_y.set(i, static_cast<float>(y));
-		next_pos_x.set(i, static_cast<float>(x + vx * damping));
-		next_pos_y.set(i, static_cast<float>(y + vy * damping));
+		next_pos_x.set(i, static_cast<float>(x + vx));
+		next_pos_y.set(i, static_cast<float>(y + vy));
+		if (use_velocity) {
+			next_vel_x.set(i, static_cast<float>(vx));
+			next_vel_y.set(i, static_cast<float>(vy));
+		}
+	}
+	// v0.64.0：角速度积分。只有未连接细胞（link_count == 0）把 spin 写进朝向 ——
+	// 已连接细胞的朝向由连接端点几何约束（`link_local_a/b` 是相对朝向的），
+	// 再叠一个独立旋转会与连接求解器打架（用户 2026-11-30 决策）。
+	const bool use_spin = spin_impulse.size() >= count && spin.size() >= count;
+	if (use_spin) {
+		const double two_pi_local = 6.28318530717958647692;
+		const double damping_spin = clampd(spin_damping, 0.0, 1.0);
+		for (int i = 0; i < count; ++i) {
+			if (alive[i] == 0) continue;
+			double angular = static_cast<double>(spin[i]) + static_cast<double>(spin_impulse[i]);
+			angular *= damping_spin;
+			next_spin.set(i, static_cast<float>(angular));
+			const bool free_cell = (i < link_counts.size()) ? (link_counts[i] == 0) : true;
+			if (free_cell) {
+				const double angle = static_cast<double>(next_orientation[i]) + angular;
+				double wrapped = std::fmod(angle, two_pi_local);
+				if (wrapped < 0.0) wrapped += two_pi_local;
+				next_orientation.set(i, static_cast<float>(wrapped));
+			}
+		}
 	}
 	const int link_total = link_a.size();
 	const int link_count_size = link_counts.size();
@@ -800,6 +872,9 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 	}
 	Dictionary result;
 	result["pos_x"] = next_pos_x;
+	result["spin"] = next_spin;
+	result["vel_x"] = next_vel_x;
+	result["vel_y"] = next_vel_y;
 	result["pos_y"] = next_pos_y;
 	result["prev_x"] = next_prev_x;
 	result["prev_y"] = next_prev_y;
@@ -913,12 +988,16 @@ void CellSpatial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b", "link_gap_ratio", "link_length_ratio"),
 			&CellSpatial::resolve_collisions_soft,
 			DEFVAL(0.4), DEFVAL(0.15));
-	ClassDB::bind_method(D_METHOD("accumulate_contact_forces", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "link_a", "link_b", "contact_stiffness", "dt", "link_gap_ratio", "link_length_ratio"),
+	ClassDB::bind_method(D_METHOD("accumulate_contact_forces", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "link_a", "link_b", "contact_stiffness", "dt", "link_gap_ratio", "link_length_ratio", "prev_x", "prev_y", "spin", "spin_coupling"),
 			&CellSpatial::accumulate_contact_forces,
-			DEFVAL(1.0), DEFVAL(1.0 / 60.0), DEFVAL(0.4), DEFVAL(0.15));
-	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step", "impulse_x", "impulse_y"),
+			DEFVAL(1.0), DEFVAL(1.0 / 60.0), DEFVAL(0.4), DEFVAL(0.15),
+			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()),
+			DEFVAL(PackedFloat32Array()), DEFVAL(0.15));
+	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step", "impulse_x", "impulse_y", "spin_impulse", "spin", "spin_damping", "vel_x", "vel_y"),
 			&CellSpatial::step_verlet_and_links,
-			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()));
+			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()),
+			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()),
+			DEFVAL(0.96), DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("sample_fields_nearest", "field_flat", "positions", "resolution", "center", "radius"),
 			&CellSpatial::sample_fields_nearest);
 	ClassDB::bind_method(D_METHOD("derive_link_rest_lengths", "radius_scales", "link_a", "link_b", "link_offsets", "cell_radius", "gap_ratio"),

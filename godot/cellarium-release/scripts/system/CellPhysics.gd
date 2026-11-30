@@ -2,7 +2,7 @@ extends RefCounted
 ## Fixed-step cell integration and elastic-link constraints.
 
 const DAMPING: float = 0.98
-const CONSTRAINT_ITERATIONS: int = 2
+const CONSTRAINT_ITERATIONS: int = 4
 const COLLISION_ITERATIONS: int = 6
 ## v0.47.0：单轮软弹力碰撞每对推开的穿透比例。1.0 = 每 tick 消除一半穿透，
 ## 剩余由后续 tick 松弛（Cell Lab 手感：轻微重叠、不硬吸附）。
@@ -13,6 +13,10 @@ const COLLISION_SOFTNESS: float = 1.0
 ## 太大像硬球、太小会互相穿过。标定方法是 `LinkContactProbe` 的 p10 与
 ## `CollisionSoftProbe` 的 `max_pen`，两者同时落在旧位置投影的量级附近。
 const CONTACT_STIFFNESS: float = 1.0
+## v0.64.0：角速度与接触切向速度的耦合强度（每 tick 向「滚动无滑」目标靠拢的比例）。
+const SPIN_COUPLING: float = 0.15
+## v0.64.0：角速度每 tick 的保留比例（与平动 DAMPING 独立，转动衰减更快）。
+const SPIN_DAMPING: float = 0.96
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
 ## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b) + 2·link_l。
@@ -39,7 +43,7 @@ const LINK_LENGTH_RATIO: float = 0.15
 ## 每轮只消除 `stiffness × hard × share` 比例的误差，而不是像旧实现那样每轮消除一半。
 ## `hard = 1 + gain·Δ²/(harden_ratio·rest)²` 对应 Cell Lab `d35 = 1 + 2Δ²/0.0036`，
 ## 其特征长度 0.06 约为 3 倍细胞半径。
-const LINK_STIFFNESS: float = 0.55
+const LINK_STIFFNESS: float = 0.90
 const LINK_HARDEN_GAIN: float = 2.0
 const LINK_HARDEN_RATIO: float = 2.5
 ## 端点相对速度阻尼：沿连接方向消减的相对速度比例（Cell Lab `(d29−d27)·d32`）。
@@ -159,20 +163,27 @@ static func resolve_collisions(cells: RefCounted, cell_radius: float, radius_sca
 ## 与原生逐位一致的前提：遍历顺序（a 升序、bucket 内升序）、算式顺序、每次累加都转 float32。
 static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 		contact_stiffness: float = CONTACT_STIFFNESS, dt: float = 1.0 / 60.0,
-		link_gap_ratio: float = LINK_GAP_RATIO, link_length_ratio: float = LINK_LENGTH_RATIO) -> PackedFloat32Array:
+		link_gap_ratio: float = LINK_GAP_RATIO, link_length_ratio: float = LINK_LENGTH_RATIO,
+		spin_coupling: float = 0.15) -> PackedFloat32Array:
 	var forces: PackedFloat32Array = PackedFloat32Array()
 	if cells == null or dt <= 0.0:
 		return forces
 	var count: int = int(cells.call("size"))
-	forces.resize(count * 2)
+	forces.resize(count * 3)
 	forces.fill(0.0)
 	if count <= 0:
 		return forces
 	# 累加必须用 double：原生用 `std::vector<double>` 一次舍入，若这里每次写回 float32，
 	# 会累积 ~1e-8 的偏差，240 tick 后 state hash 分叉（实测 tick=10 就开始不一致）。
 	var acc: PackedFloat64Array = PackedFloat64Array()
-	acc.resize(count * 2)
+	acc.resize(count * 3)
 	acc.fill(0.0)
+	# v0.64.0：第三分量是角速度增量（滚动无滑松弛）。
+	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var spins: PackedFloat32Array = cells.get("cell_spin")
+	var use_spin: bool = prev_x.size() >= count and prev_y.size() >= count and spins.size() >= count
+	var spin_gain: float = spin_coupling if spin_coupling > 0.0 else 0.15
 	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
@@ -257,11 +268,20 @@ static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 					var nx: float = dx / s
 					var ny: float = dy / s
 					var mass_b: float = scale_b * scale_b
-					acc[a * 2 + 0] = acc[a * 2 + 0] - (nx * magnitude / mass_a)
-					acc[a * 2 + 1] = acc[a * 2 + 1] - (ny * magnitude / mass_a)
-					acc[b * 2 + 0] = acc[b * 2 + 0] + (nx * magnitude / mass_b)
-					acc[b * 2 + 1] = acc[b * 2 + 1] + (ny * magnitude / mass_b)
-	for i in range(count * 2):
+					acc[a * 3 + 0] = acc[a * 3 + 0] - (nx * magnitude / mass_a)
+					acc[a * 3 + 1] = acc[a * 3 + 1] - (ny * magnitude / mass_a)
+					acc[b * 3 + 0] = acc[b * 3 + 0] + (nx * magnitude / mass_b)
+					acc[b * 3 + 1] = acc[b * 3 + 1] + (ny * magnitude / mass_b)
+					if use_spin:
+						var rvx: float = (pos_x[b] - prev_x[b]) - (pos_x[a] - prev_x[a])
+						var rvy: float = (pos_y[b] - prev_y[b]) - (pos_y[a] - prev_y[a])
+						var v_tan: float = rvx * (-ny) + rvy * nx
+						# 滚动无滑：a 的接触点在 +n 侧、b 在 −n 侧，符号相反。
+						var target_a: float = (v_tan / r1) if r1 > 0.000001 else 0.0
+						var target_b: float = (-v_tan / r2) if r2 > 0.000001 else 0.0
+						acc[a * 3 + 2] = acc[a * 3 + 2] + (target_a - float(spins[a])) * spin_gain
+						acc[b * 3 + 2] = acc[b * 3 + 2] + (target_b - float(spins[b])) * spin_gain
+	for i in range(count * 3):
 		forces[i] = acc[i]
 	return forces
 
@@ -371,7 +391,11 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 
 static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 		impulse_x: PackedFloat32Array = PackedFloat32Array(),
-		impulse_y: PackedFloat32Array = PackedFloat32Array()) -> void:
+		impulse_y: PackedFloat32Array = PackedFloat32Array(),
+		spin_impulse: PackedFloat32Array = PackedFloat32Array(),
+		spin_damping: float = SPIN_DAMPING,
+		vel_x: PackedFloat32Array = PackedFloat32Array(),
+		vel_y: PackedFloat32Array = PackedFloat32Array()) -> void:
 	if cells == null or dt <= 0.0:
 		return
 	var count: int = int(cells.call("size"))
@@ -382,26 +406,55 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 	var alive: PackedByteArray = cells.get("cell_alive")
 	# v0.62.0：接触力模型的冲量入口。空数组时与旧积分完全一致。
 	var use_impulse: bool = impulse_x.size() >= count and impulse_y.size() >= count
+	# v0.64.0：显式速度模型。`vel_x/vel_y` 非空时速度由行为步写、这里只积分位置。
+	var use_velocity: bool = vel_x.size() >= count and vel_y.size() >= count
 	for i in range(count):
 		if alive[i] == 0:
 			continue
 		var x: float = pos_x[i]
 		var y: float = pos_y[i]
-		var vx: float = x - prev_x[i]
-		var vy: float = y - prev_y[i]
+		var vx: float = float(vel_x[i]) if use_velocity else (x - prev_x[i])
+		var vy: float = float(vel_y[i]) if use_velocity else (y - prev_y[i])
 		if use_impulse:
 			vx += impulse_x[i]
 			vy += impulse_y[i]
-		var next_x: float = x + vx * DAMPING
-		var next_y: float = y + vy * DAMPING
+		vx *= DAMPING
+		vy *= DAMPING
 		prev_x[i] = x
 		prev_y[i] = y
-		pos_x[i] = next_x
-		pos_y[i] = next_y
+		pos_x[i] = x + vx
+		pos_y[i] = y + vy
+		if use_velocity:
+			vel_x[i] = vx
+			vel_y[i] = vy
 	cells.set("cell_pos_x", pos_x)
 	cells.set("cell_pos_y", pos_y)
 	cells.set("cell_prev_x", prev_x)
 	cells.set("cell_prev_y", prev_y)
+	if use_velocity:
+		cells.set("cell_vel_x", vel_x)
+		cells.set("cell_vel_y", vel_y)
+	# v0.64.0：角速度积分。只有未连接细胞把 spin 写进朝向 —— 已连接细胞的朝向由连接
+	# 端点几何约束（`link_local_a/b` 是相对朝向的），再叠独立旋转会与求解器打架。
+	if spin_impulse.size() >= count:
+		var spins: PackedFloat32Array = cells.get("cell_spin")
+		var orientations: PackedFloat32Array = cells.get("cell_orientation")
+		var link_counts: PackedByteArray = cells.get("cell_link_count")
+		var damping_spin: float = clampf(spin_damping, 0.0, 1.0)
+		for i in range(count):
+			if alive[i] == 0 or i >= spins.size():
+				continue
+			var angular: float = (float(spins[i]) + float(spin_impulse[i])) * damping_spin
+			spins[i] = angular
+			var free_cell: bool = (i >= link_counts.size()) or int(link_counts[i]) == 0
+			if free_cell and i < orientations.size():
+				var angle: float = float(orientations[i]) + angular
+				var wrapped: float = fmod(angle, TAU)
+				if wrapped < 0.0:
+					wrapped += TAU
+				orientations[i] = wrapped
+		cells.set("cell_spin", spins)
+		cells.set("cell_orientation", orientations)
 	_solve_links(cells, count, cell_radius)
 
 ## 复用已构建的空间哈希查询邻居（避免每细胞重建哈希的 O(n²)）；buckets 由 build_spatial_hash 生成。

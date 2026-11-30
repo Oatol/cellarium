@@ -499,6 +499,7 @@ func advance_physics_tick(dt: float) -> void:
 	var force_model: bool = OS.get_environment("CELLARIUM_CONTACT_MODEL") != "projection"
 	var impulse_x: PackedFloat32Array = PackedFloat32Array()
 	var impulse_y: PackedFloat32Array = PackedFloat32Array()
+	var spin_impulse: PackedFloat32Array = PackedFloat32Array()
 	if force_model and native_spatial != null and dt > 0.0 \
 			and native_spatial.has_method("accumulate_contact_forces"):
 		perf_probe.call("begin", "phys_contact_force")
@@ -509,13 +510,18 @@ func advance_physics_tick(dt: float) -> void:
 			cells.get("link_cell_a"), cells.get("link_cell_b"),
 			float(physics_constants.get("CONTACT_STIFFNESS", 1.0)), dt,
 			float(physics_constants.get("LINK_GAP_RATIO", 0.4)),
-			float(physics_constants.get("LINK_LENGTH_RATIO", 0.15))) as PackedFloat32Array
-		var impulse_count: int = int(forces.size() / 2)
+			float(physics_constants.get("LINK_LENGTH_RATIO", 0.15)),
+			cells.get("cell_prev_x"), cells.get("cell_prev_y"), cells.get("cell_spin"),
+			float(physics_constants.get("SPIN_COUPLING", 0.15))) as PackedFloat32Array
+		# v0.64.0：返回 count*3 交错（fx, fy, spin_impulse）。
+		var impulse_count: int = int(forces.size() / 3)
 		impulse_x.resize(impulse_count)
 		impulse_y.resize(impulse_count)
+		spin_impulse.resize(impulse_count)
 		for impulse_index in range(impulse_count):
-			impulse_x[impulse_index] = forces[impulse_index * 2]
-			impulse_y[impulse_index] = forces[impulse_index * 2 + 1]
+			impulse_x[impulse_index] = forces[impulse_index * 3]
+			impulse_y[impulse_index] = forces[impulse_index * 3 + 1]
+			spin_impulse[impulse_index] = forces[impulse_index * 3 + 2]
 		perf_probe.call("end", "phys_contact_force")
 	if native_spatial != null and dt > 0.0:
 		perf_probe.call("begin", "phys_verlet")
@@ -536,7 +542,9 @@ func advance_physics_tick(dt: float) -> void:
 			float(physics_constants.get("LINK_TEAR_RATIO", 2.4)),
 			float(physics_constants.get("LINK_ROTATION_GAIN", 0.10)),
 			float(physics_constants.get("LINK_ROTATION_MAX_STEP", 0.08)),
-			impulse_x, impulse_y)
+			impulse_x, impulse_y, spin_impulse, cells.get("cell_spin"),
+			float(physics_constants.get("SPIN_DAMPING", 0.96)),
+			cells.get("cell_vel_x"), cells.get("cell_vel_y"))
 		perf_probe.call("end", "phys_verlet")
 		perf_probe.call("begin", "phys_verlet_write")
 		cells.set("cell_pos_x", stepped["pos_x"])
@@ -545,6 +553,14 @@ func advance_physics_tick(dt: float) -> void:
 		cells.set("cell_prev_y", stepped["prev_y"])
 		# v0.55.0：连接对朝向的约束在物理段结算，必须写回朝向（推进沿朝向，下一 tick 生效）。
 		cells.set("cell_orientation", stepped["orientation"])
+		# v0.64.0：角速度回写。空数组时 `next_spin` 原样返回输入，旧行为不变。
+		# 只在传入了非空 spin 时写回：旧调用（空数组）会让 `next_spin` 为空，
+		# 直接 set 会把 `cell_spin` 整个清空。
+		if stepped.has("spin") and not (stepped["spin"] as PackedFloat32Array).is_empty():
+			cells.set("cell_spin", stepped["spin"])
+		if stepped.has("vel_x") and not (stepped["vel_x"] as PackedFloat32Array).is_empty():
+			cells.set("cell_vel_x", stepped["vel_x"])
+			cells.set("cell_vel_y", stepped["vel_y"])
 		# v0.52.1：内核只报索引，不改连接数组。倒序删除避免索引位移。
 		var broken: PackedInt32Array = stepped.get("break_links", PackedInt32Array())
 		if not broken.is_empty():
@@ -556,19 +572,26 @@ func advance_physics_tick(dt: float) -> void:
 		perf_probe.call("begin", "phys_verlet_fallback")
 		var fallback_impulse_x: PackedFloat32Array = PackedFloat32Array()
 		var fallback_impulse_y: PackedFloat32Array = PackedFloat32Array()
+		var fallback_spin_impulse: PackedFloat32Array = PackedFloat32Array()
 		if force_model:
 			var fallback_forces: PackedFloat32Array = CELL_PHYSICS_SCRIPT.call("accumulate_contact_forces",
 				cells, cell_radius,
 				float(physics_constants.get("CONTACT_STIFFNESS", 1.0)), dt,
 				float(physics_constants.get("LINK_GAP_RATIO", 0.4)),
-				float(physics_constants.get("LINK_LENGTH_RATIO", 0.15))) as PackedFloat32Array
-			var fallback_count: int = int(fallback_forces.size() / 2)
+				float(physics_constants.get("LINK_LENGTH_RATIO", 0.15)),
+				float(physics_constants.get("SPIN_COUPLING", 0.15))) as PackedFloat32Array
+			var fallback_count: int = int(fallback_forces.size() / 3)
 			fallback_impulse_x.resize(fallback_count)
 			fallback_impulse_y.resize(fallback_count)
+			fallback_spin_impulse.resize(fallback_count)
 			for fallback_index in range(fallback_count):
-				fallback_impulse_x[fallback_index] = fallback_forces[fallback_index * 2]
-				fallback_impulse_y[fallback_index] = fallback_forces[fallback_index * 2 + 1]
-		CELL_PHYSICS_SCRIPT.call("step", cells, dt, cell_radius, fallback_impulse_x, fallback_impulse_y)
+				fallback_impulse_x[fallback_index] = fallback_forces[fallback_index * 3]
+				fallback_impulse_y[fallback_index] = fallback_forces[fallback_index * 3 + 1]
+				fallback_spin_impulse[fallback_index] = fallback_forces[fallback_index * 3 + 2]
+		CELL_PHYSICS_SCRIPT.call("step", cells, dt, cell_radius,
+			fallback_impulse_x, fallback_impulse_y, fallback_spin_impulse,
+			float(physics_constants.get("SPIN_DAMPING", 0.96)),
+			cells.get("cell_vel_x"), cells.get("cell_vel_y"))
 		perf_probe.call("end", "phys_verlet_fallback")
 	if native_spatial != null:
 		# v0.47.0：Cell Lab 式单轮软弹力碰撞。旧 resolve_collisions 是 6 轮迭代 +
@@ -2269,7 +2292,8 @@ func get_state_hash() -> int:
 	for value in cells.get("behavior_intents"):
 		hash_value = _hash_int(hash_value, int(round(float(value) * 1000000.0)))
 	# v0.19.0：半径低通的确定性状态（有效半径参与碰撞/分裂间距）。缺省空数组不参与，旧档无影响。
-	for array_name in ["cell_radius_baseline", "cell_energy_scale", "cell_division_tick", "cell_orientation"]:
+	for array_name in ["cell_radius_baseline", "cell_energy_scale", "cell_division_tick",
+			"cell_orientation", "cell_spin", "cell_vel_x", "cell_vel_y"]:
 		for value in cells.get(array_name):
 			hash_value = _hash_int(hash_value, int(round(float(value) * 1000000.0)))
 	# v0.55.0：连接改存两侧局部角（`link_local_a/b`），世界角不再持久化；
