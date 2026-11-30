@@ -1,7 +1,7 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-11-30，最新版本标签 `v0.60.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-11-30，最新版本标签 `v0.61.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
@@ -54,6 +54,21 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
+**v0.61.0 — 已连接细胞的接触目标改取静息距（修「细胞被切得太深」）（当前版本）**
+- 根因一行：`resolve_collisions_soft` 里 `if (linked.has(a, b)) return;` 让已连接对**完全跳过接触**，
+  只剩连接弹簧工作，没有任何东西阻止继续靠近 —— 10% 的连接被压到静息距 53%。
+- 解法不是跳过，是**让两者目标一致**：已连接对的 `contact` 取连接静息距
+  `r_a + r_b − 2·gap·min + 2·len·min`（等半径 1.5r），与 `CellPhysics.link_rest_base()` 同式。
+  `gap_ratio`/`length_ratio` 作为新参数传入（默认 0.4 / 0.15），由 `OrganismManager` 从
+  `CellPhysics` 常量表取，保证与弹簧同一套常量。
+- 同场景 A/B（N=16、240 tick）：min 0.467→**0.650**、p10 0.629→**0.727**、
+  below 0.70 **22.9%→2.2%**（10 倍）。判据是「中心距 / 2r」，静息 1.5r 对应 0.75。
+- **高密度仍被挤压**（884 细胞 p10=0.393、47%）：多层堆叠的物理结果，Cell Lab 的力模型同样如此；
+  要彻底解决得加接触迭代或提高 softness，属调参。
+- 闸门：新增 `LinkContactProbe 4/0`（p10>0.68、below 0.70<10%、median>0.72）；
+  `PhysicsStepParityProbe 2501/0`、`NativeParityProbe OK`、`SmokeTest 108/0`。
+- 渲染闸门补跑：`ShaderMembraneProbe 19/0`、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`。
+
 **v0.60.0 — 行为输入归一化 + 前瞻采样与营养梯度 + 稳定食物源（当前版本）**
 - **根因不是「没接线」，是量纲**：`collect_inputs_grid` 把场值直接 `clamp(-1,1)`，
   273 K 温度整片钳成 **1.0**、营养 1.0 钳成常数。实测 8 个输入里 **5 个是死的**
@@ -73,8 +88,8 @@
   两点营养差必须 < 0.01）；`SmokeTest` 的 `_legacy_diffuse_cell` 改为从常量读 `DIFFUSION`/`DECAY`
   （原来硬编码，改常量后立即挡住一次）；`CollectInputsGridParityProbe 41112/0`、
   `NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、`SmokeTest 107/0`。
-- 未跑：`ShaderMembraneProbe` / `CellExtentProbe` / `MembraneLayerProbe` —— D 盘编辑器占着 GPU，
-  headless 创建 rendering device 卡死；本次未改渲染层，关编辑器后补跑。
+- 闸门补跑：`ShaderMembraneProbe 19/0`、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`
+  （首次因 D 盘编辑器占 GPU 卡死，关掉后带窗口跑通）。
 
 **v0.59.2 — 修 shader 局部 y 轴反向（斜向弦错位 / 90° 反向的真根因）**
 - **一行修复**：`vec2 p = (UV - 0.5) * 2.0 * cell_pad` → `vec2 p = vec2(UV.x - 0.5, 0.5 - UV.y) * 2.0 * cell_pad`。

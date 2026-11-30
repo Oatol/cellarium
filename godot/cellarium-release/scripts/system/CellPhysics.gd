@@ -214,12 +214,19 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 				for b in bucket:
 					if b <= a:
 						continue
-					if linked.has(a * count + b):
-						continue
-					var dx: float = pos_x[b] - pos_x[a]
-					var dy: float = pos_y[b] - pos_y[a]
-					var scale_b: float = float(radius_scales[b]) if b < radius_scales.size() else 1.0
-					var contact: float = cell_radius * (scale_a + scale_b)
+					var b_in_bucket: int = int(b)
+					var scale_b: float = float(radius_scales[b_in_bucket]) if b_in_bucket < radius_scales.size() else 1.0
+					var radius_a: float = cell_radius * scale_a
+					var radius_b: float = cell_radius * scale_b
+					# v0.61.0：与原生同口径 —— 已连接对的目标距离取「连接静息距」，
+					# 不是跳过接触。跳过会让连接对压到静息距 53%，共享弦切得太深。
+					var contact: float = radius_a + radius_b
+					if linked.has(a * count + b_in_bucket):
+						var min_radius: float = minf(radius_a, radius_b)
+						contact = radius_a + radius_b - 2.0 * LINK_GAP_RATIO * min_radius \
+							+ 2.0 * LINK_LENGTH_RATIO * min_radius
+					var dx: float = pos_x[b_in_bucket] - pos_x[a]
+					var dy: float = pos_y[b_in_bucket] - pos_y[a]
 					var distance_squared: float = dx * dx + dy * dy
 					if distance_squared >= contact * contact:
 						continue
@@ -230,14 +237,14 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 						normal_x = dx / distance
 						normal_y = dy / distance
 					var stiffness: float = 1.0
-					if a < stiffnesses.size() and b < stiffnesses.size():
-						stiffness = clampf((float(stiffnesses[a]) + float(stiffnesses[b])) * 0.5, 0.25, 2.0)
+					if a < stiffnesses.size() and b_in_bucket < stiffnesses.size():
+						stiffness = clampf((float(stiffnesses[a]) + float(stiffnesses[b_in_bucket])) * 0.5, 0.25, 2.0)
 					var penetration: float = contact - distance
 					var correction: float = penetration * 0.5 * stiffness * soft
 					pos_x[a] -= normal_x * correction
 					pos_y[a] -= normal_y * correction
-					pos_x[b] += normal_x * correction
-					pos_y[b] += normal_y * correction
+					pos_x[b_in_bucket] += normal_x * correction
+					pos_y[b_in_bucket] += normal_y * correction
 					resolved += 1
 	cells.set("cell_pos_x", pos_x)
 	cells.set("cell_pos_y", pos_y)

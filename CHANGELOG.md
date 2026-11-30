@@ -4,6 +4,76 @@
 
 ---
 
+## v0.61.0 — 已连接细胞的接触目标改取静息距（修「细胞被切得太深」）（2026-11-30）
+
+**类型**：物理缺陷修复 + 闸门扩面。改 `CellSpatial.resolve_collisions_soft`（原生）与
+`CellPhysics.resolve_collisions_soft`（GDScript 回退），**改 state hash**（连接对的位置约束变了），
+`SCHEMA_VERSION` 保持 10，`GNP1` 不动。
+
+### 现象
+
+拥挤群体里细胞被压得过近，共享弦切到 0.20r 附近 —— 用户说的「细胞被切得太深」。
+
+### 根因
+
+`resolve_collisions_soft` 里一行：
+
+```cpp
+if (linked.has(a, b)) return;   // 已连接对完全跳过接触
+```
+
+v0.55.0 加这行的理由是「连接弹簧会把静止距压到 1.2r，若接触再推到 2r，两种约束互相打架」。
+但跳过之后只剩弹簧单独工作，**没有任何东西阻止细胞继续靠近**：实测 10% 的连接被压到
+静息距的 53%（`RATIO p10=0.401`，静息 0.75）。
+
+Cell Lab 的接触是**力**（∝ 相交面积，2r 处平滑归零），可以和弹簧共存；我们的接触是
+**位置投影**，与弹簧同时作用确实会互相顶 —— 但解法不是跳过，而是**让两者目标一致**。
+
+### 改法
+
+已连接对的目标距离取「连接静息距」：
+
+```
+contact = r_a + r_b − 2·gap_ratio·min(r_a,r_b) + 2·length_ratio·min(r_a,r_b)
+```
+
+`gap_ratio=0.4`、`length_ratio=0.15` → 等半径时 `1.5r`，与 `CellPhysics.link_rest_base()`
+完全同式。两个比值作为新参数传入（默认 0.4 / 0.15），由 `OrganismManager` 从
+`CellPhysics.get_script_constant_map()` 取，保证与弹簧同一套常量。
+
+未连接对不变，仍按相切 `2r`。
+
+### 效果（同场景 A/B，N=16、240 tick、GDScript 路径）
+
+判据用「实际中心距 / 相切距(2r)」，静息距 1.5r 对应 0.75：
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| min | 0.467 | **0.650** |
+| p10 | 0.629 | **0.727** |
+| median | 0.753 | 0.764 |
+| below 0.70 | **22.9%** | **2.2%** |
+
+被压到 0.70 以下的连接从 22.9% 降到 2.2%（**10 倍**）。
+
+**高密度下仍会被挤压**（N=64 → 884 细胞：p10=0.393、below 0.70 = 47%）。这是多层堆叠的
+物理结果 —— Cell Lab 的接触是力，同样会被邻居压。要彻底解决得加接触迭代或提高 softness，
+属于调参，不在本版范围。
+
+### 闸门
+
+- 新增 `tools/LinkContactProbe.gd`（4 项）：低密度场景下 `p10 > 0.68`、`below 0.70 < 10%`、
+  `median > 0.72`、连接数 ≥ 40。已登记 `SmokeTest.SCRIPT_MANIFEST`。
+- `PhysicsStepParityProbe 2501/0`、`NativeParityProbe OK`、`SmokeTest SCRIPTS=108 FAILURES=0`。
+- `CellPhysics` 与原生两条路径同式改动，parity 由 `NativeParityProbe` 的端到端 state hash 守住。
+
+### 遗留
+
+- 高密度下的挤压（above）未解决。
+- 相切/近相切的一对仍不产生弦（用户已明确「不做」，见 `docs/后续工作计划.md` §4.6）。
+
+---
+
 ## v0.60.0 — 行为输入归一化 + 前瞻采样与营养梯度 + 稳定食物源（2026-11-30）
 
 **类型**：玩法机制修复 + 闸门扩面。改 `EnvironmentField` / `EnvironmentManager` /
@@ -86,9 +156,9 @@
 - `LinkDeriveProbe 0`、`CellSlotReuseProbe 32/0`、`SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、
   `SplitBandProbe 4/0`、`DivisionKickProbe 0`、`PreviewExtentProbe 20/0`、
   `CellParamsTextureProbe 9/0`、`ContactChordProbe 25/0`。
-- `ShaderMembraneProbe` / `CellExtentProbe` / `MembraneLayerProbe` **本轮未跑**：
-  D 盘编辑器（PID 18980）占着 GPU，headless 下创建 rendering device 卡死。三者都是渲染闸门，
-  本次未改渲染层，关闭编辑器后需补跑。
+- `ShaderMembraneProbe 19/0`、`CellExtentProbe 7/0`、`MembraneLayerProbe 7/0`：
+  首次跑时 D 盘编辑器占着 GPU、headless 创建 rendering device 卡死；关掉编辑器后带窗口补跑，
+  三者全绿（本次未改渲染层，属环境问题）。
 
 ### 遗留
 

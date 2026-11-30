@@ -541,7 +541,9 @@ func advance_physics_tick(dt: float) -> void:
 				cells.get("cell_pos_x"), cells.get("cell_pos_y"), cells.get("cell_alive"),
 				cells.get("cell_radius_scale"), cells.get("cell_stiffness"),
 				cell_radius, 0.0, float(physics_constants.get("COLLISION_SOFTNESS", 1.0)),
-				cells.get("link_cell_a"), cells.get("link_cell_b"))
+				cells.get("link_cell_a"), cells.get("link_cell_b"),
+				float(physics_constants.get("LINK_GAP_RATIO", 0.4)),
+				float(physics_constants.get("LINK_LENGTH_RATIO", 0.15)))
 			perf_probe.call("end", "phys_collision")
 			perf_probe.call("begin", "phys_collision_write")
 			cells.set("cell_pos_x", coll["pos_x"])

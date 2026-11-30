@@ -56,15 +56,20 @@ public:
 	// 保留用于 A/B 与回放兼容。
 	// cell_size <= 0 → 内核按「2 × cell_radius × 存活细胞最大半径倍率」自动推导，
 	// 保证 9 格邻域不漏对（推导公式与 GDScript 回退路径逐位同序）。
-	// v0.55.0: link_a/link_b 用于跳过**已连接**细胞对的接触排斥。Cell Lab 的
-	// 连接把静止中心距压到 1.2r，细胞像真实组织那样互相嵌入（渲染时用共享弦切出
-	// 直边）；若接触仍把连接对推到相切 2r，连接会被永久拉长、两种约束互相打架。
+	// v0.55.0: link_a/link_b 标识**已连接**细胞对。
+	// v0.61.0: 已连接对不再整体豁免接触 —— 目标距离改取「连接静息距」
+	// （r_a + r_b − 2·gap·min + 2·len·min，等半径时 1.5r），与连接弹簧同目标，
+	// 两者不再互相顶。原 `if (linked.has(a,b)) return;` 让连接对完全跳过接触，
+	// 10% 的连接被压到静息距 53%，共享弦切到 0.20r 附近（`RATIO p10=0.401`）。
+	// link_gap_ratio / link_length_ratio 必须与 `CellPhysics.LINK_GAP_RATIO` /
+	// `LINK_LENGTH_RATIO` 逐字面量相等，否则 parity 分叉。
 	Dictionary resolve_collisions_soft(const PackedFloat32Array &pos_x,
 			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
 			const PackedFloat32Array &radius_scales,
 			const PackedFloat32Array &stiffnesses, double cell_radius,
 			double cell_size, double softness,
-			const PackedInt32Array &link_a, const PackedInt32Array &link_b);
+			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
+			double link_gap_ratio = 0.4, double link_length_ratio = 0.15);
 
 	// v0.34.0: exact port of CellPhysics.step() Verlet integration plus
 	// _solve_links() constraint iterations. Side-effect-free; returns new arrays.

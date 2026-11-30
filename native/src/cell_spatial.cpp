@@ -441,7 +441,8 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 		const PackedFloat32Array &radius_scales,
 		const PackedFloat32Array &stiffnesses, double cell_radius,
 		double cell_size, double softness,
-		const PackedInt32Array &link_a, const PackedInt32Array &link_b) {
+		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
+		double link_gap_ratio, double link_length_ratio) {
 	PackedFloat32Array pos_x = pos_x_in;
 	PackedFloat32Array pos_y = pos_y_in;
 	const int count = pos_x.size();
@@ -481,14 +482,23 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 		grid.for_each_neighbor(cx, cy, [&](int32_t bv) {
 			const int b = static_cast<int>(bv);
 			if (b <= a) return;
-			// v0.59.0：连接对静止距 = 1.5r，落在接触距 2r 之内，这条豁免仍然必要 ——
-			// 我们的接触是**位置投影**，Cell Lab 的接触是**力**（∝ 相交面积，2r 处平滑归零）。
-			// 位置投影与连接弹簧同时作用会互相顶，只有力模型才能共存。
-			if (linked.has(a, b)) return;
+			const double scale_b = (b < scale_count) ? static_cast<double>(scale_ptr[b]) : 1.0;
+			const double radius_a = cell_radius * scale_a;
+			const double radius_b = cell_radius * scale_b;
+			// v0.61.0：已连接对不再整体豁免接触。Cell Lab 的接触是**力**（∝ 相交面积，
+			// 2r 处平滑归零），与连接弹簧可以共存；我们的接触是**位置投影**，与弹簧同时作用
+			// 会互相顶。解法不是跳过，而是把已连接对的目标距离取在「连接静息距」——
+			// 与弹簧同目标（等半径 1.5r），两者不再对抗。
+			// 原实现 `if (linked.has(a, b)) return;` 让连接对完全跳过接触，实测 10% 的连接
+			// 被压到静息距 53%（`RATIO p10=0.401`），共享弦切到 0.20r 附近 = 「切得太深」。
+			const bool is_linked = linked.has(a, b);
+			const double min_radius = std::min(radius_a, radius_b);
+			const double contact = is_linked
+					? (radius_a + radius_b - 2.0 * link_gap_ratio * min_radius
+							+ 2.0 * link_length_ratio * min_radius)
+					: (radius_a + radius_b);
 			const double dx = static_cast<double>(px[b]) - static_cast<double>(px[a]);
 			const double dy = static_cast<double>(py[b]) - static_cast<double>(py[a]);
-			const double scale_b = (b < scale_count) ? static_cast<double>(scale_ptr[b]) : 1.0;
-			const double contact = cell_radius * (scale_a + scale_b);
 			const double distance_squared = dx * dx + dy * dy;
 			if (distance_squared >= contact * contact) return;
 			const double distance = std::sqrt(distance_squared);
@@ -796,8 +806,9 @@ void CellSpatial::_bind_methods() {
 			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("resolve_collisions", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "iterations"),
 			&CellSpatial::resolve_collisions);
-	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b"),
-			&CellSpatial::resolve_collisions_soft);
+	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b", "link_gap_ratio", "link_length_ratio"),
+			&CellSpatial::resolve_collisions_soft,
+			DEFVAL(0.4), DEFVAL(0.15));
 	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step"),
 			&CellSpatial::step_verlet_and_links);
 	ClassDB::bind_method(D_METHOD("sample_fields_nearest", "field_flat", "positions", "resolution", "center", "radius"),

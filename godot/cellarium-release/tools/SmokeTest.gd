@@ -87,6 +87,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/CollectInputsGridParityProbe.gd",
 	# v0.60.0：行为输入归一化闸门（营养峰必须可分辨、均匀温度必须归一化为 0、梯度为正）。
 	"res://tools/BehaviorInputProbe.gd",
+	# v0.61.0：连接对接触闸门（已连接细胞不得被压到静息距 70% 以下）。
+	"res://tools/LinkContactProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
