@@ -4,6 +4,43 @@
 
 ---
 
+## v0.74.0 — 修「编辑器权重/黏附装载后丢失」（2026-11-30）
+
+**类型**：BUG 修复。改 `Genome.duplicate_genome()` 与权重滑块范围。
+
+### 根因
+
+`duplicate_genome()` 逐字段复制基因组，但**漏了 `neural_weights`**：
+
+```gdscript
+copy.set("species_id", species_id)
+copy.set("lineage_id", lineage_id)
+return copy          // ← neural_weights 没复制
+```
+
+而「装载合成器」正是用 `draft.duplicate_genome()` 把草案交给 GameHUD：
+
+```gdscript
+draft_applied.emit(draft.duplicate_genome(), _type_id)
+```
+
+于是玩家在编辑器里调好的权重**在装载那一刻就丢了**，投放出去的细胞仍然按
+genome hash 随机播种 —— 诊断里表现为 `权重范数 1.173`（随机值）而不是玩家设的 1.5+1.5。
+
+### 改法
+
+`duplicate_genome()` 补上 `neural_weights.duplicate()`。
+权重滑块与输入框范围从 `−1.5..1.5` 放宽到 `−3.0..3.0`（tanh 在 1.5 已饱和到 0.905，
+但玩家反馈需要更大范围做实验）。
+
+### 关于「黏附 关」
+
+`modes` 本来就在 `duplicate_genome()` 里（`modes.duplicate(true)`），所以黏附开关
+不受这个 bug 影响。诊断显示「关」更可能是**皿里还留着改动之前投放的旧细胞**——
+旧细胞用的是旧基因组，改完必须清空皿重新投放才会生效。
+
+---
+
 ## v0.73.0 — 细胞诊断加「前进意图 / 权重范数」（2026-11-30）
 
 **类型**：诊断增强。不动模拟。

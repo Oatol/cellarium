@@ -462,4 +462,8 @@ func duplicate_genome() -> RefCounted:
 	copy.set("max_cells_per_organism", max_cells_per_organism)
 	copy.set("species_id", species_id)
 	copy.set("lineage_id", lineage_id)
+	# v0.74.0：神经权重模板必须跟着复制 —— 否则「装载合成器」用 `duplicate_genome()`
+	# 把草案交给 GameHUD 时权重会丢，玩家在编辑器里调好的策略全部失效
+	# （表现为权重范数仍是随机播种的 ~1.17）。
+	copy.set("neural_weights", neural_weights.duplicate())
 	return copy

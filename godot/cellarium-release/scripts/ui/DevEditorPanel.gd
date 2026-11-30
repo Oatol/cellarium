@@ -436,15 +436,15 @@ func _rebuild_neural_rows() -> void:
 		label.custom_minimum_size = Vector2(84, 0)
 		label.add_theme_font_size_override("font_size", 10)
 		var slider: HSlider = HSlider.new()
-		slider.min_value = -1.5
-		slider.max_value = 1.5
+		slider.min_value = -3.0
+		slider.max_value = 3.0
 		slider.step = 0.01
 		slider.custom_minimum_size = Vector2(120, 0)
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slider.value_changed.connect(_on_neural_slider_changed.bind(k))
 		var spin: SpinBox = SpinBox.new()
-		spin.min_value = -1.5
-		spin.max_value = 1.5
+		spin.min_value = -3.0
+		spin.max_value = 3.0
 		spin.step = 0.01
 		spin.allow_greater = false
 		spin.allow_lesser = false
