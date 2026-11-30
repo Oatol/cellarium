@@ -532,6 +532,99 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 	return result;
 }
 
+PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Array &pos_x,
+		const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+		const PackedFloat32Array &radius_scales,
+		const PackedFloat32Array &stiffnesses, double cell_radius, double cell_size,
+		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
+		double contact_stiffness, double dt,
+		double link_gap_ratio, double link_length_ratio) {
+	const int count = alive.size();
+	PackedFloat32Array forces;
+	forces.resize(count * 2);
+	forces.fill(0.0f);
+	if (count <= 0) return forces;
+	const float *px = pos_x.ptr();
+	const float *py = pos_y.ptr();
+	const uint8_t *alive_ptr = alive.ptr();
+	const float *scale_ptr = radius_scales.ptr();
+	const float *stiff_ptr = stiffnesses.ptr();
+	const int scale_count = radius_scales.size();
+	const int stiff_count = stiffnesses.size();
+	double effective_cell_size = cell_size;
+	if (effective_cell_size <= 0.0) {
+		double max_scale = 0.0;
+		for (int i = 0; i < count; ++i) {
+			if (alive_ptr[i] == 0 || i >= scale_count) continue;
+			const double s = static_cast<double>(scale_ptr[i]);
+			if (s > max_scale) max_scale = s;
+		}
+		if (max_scale <= 0.0) max_scale = 1.0;
+		effective_cell_size = 2.0 * cell_radius * max_scale;
+		if (effective_cell_size < 1.0) effective_cell_size = 1.0;
+	}
+	LinkPairSet linked;
+	linked.build(link_a, link_b, count);
+	const GridBuckets grid = GridBuckets::build(pos_x, pos_y, alive, count, effective_cell_size);
+	float *out = forces.ptrw();
+	// v0.62.0：用 double 累加、最后一次转 float32。逐元素 `float += float` 与 GDScript 的
+	// `double - double → float32` 舍入不同，会让 NativeParityProbe 在第一个 tick 就分叉。
+	std::vector<double> acc(static_cast<size_t>(count) * 2, 0.0);
+	const double k_contact = contact_stiffness > 0.0 ? contact_stiffness : 1.0;
+	const double step_dt = dt > 0.0 ? dt : (1.0 / 60.0);
+	for (int a = 0; a < count; ++a) {
+		if (alive_ptr[a] == 0) continue;
+		const int64_t cx = cell_coord(px[a], effective_cell_size);
+		const int64_t cy = cell_coord(py[a], effective_cell_size);
+		const double scale_a = (a < scale_count) ? static_cast<double>(scale_ptr[a]) : 1.0;
+		const double mass_a = scale_a * scale_a;
+		grid.for_each_neighbor(cx, cy, [&](int32_t bv) {
+			const int b = static_cast<int>(bv);
+			if (b <= a) return;
+			const double scale_b = (b < scale_count) ? static_cast<double>(scale_ptr[b]) : 1.0;
+			double r1 = cell_radius * scale_a;
+			double r2 = cell_radius * scale_b;
+			// 已连接对：两侧半径各缩 (gap − length)，力在「连接静息距」归零而不是相切距。
+			// 这样位置投影被移除后连接对不会被压扁（v0.61.0 的 p10 效果得以保留）。
+			if (linked.has(a, b)) {
+				const double shrink = (link_gap_ratio - link_length_ratio) * 0.5;
+				const double min_radius = r1 < r2 ? r1 : r2;
+				const double delta = shrink * min_radius;
+				r1 -= delta;
+				r2 -= delta;
+				if (r1 < 1e-6 || r2 < 1e-6) return;
+			}
+			const double dx = static_cast<double>(px[b]) - static_cast<double>(px[a]);
+			const double dy = static_cast<double>(py[b]) - static_cast<double>(py[a]);
+			const double s2 = dx * dx + dy * dy;
+			const double sum_radius = r1 + r2;
+			if (s2 >= sum_radius * sum_radius || s2 <= 1e-12) return;
+			const double s = std::sqrt(s2);
+			// Cell Lab `CellWorld` 的 d50：纯代数、无超越函数；s = r1+r2 处恰为 0。
+			const double d50 = ((-s + r1 - r2) * (-s - r1 + r2) * (-s + r1 + r2) * (s + r1 + r2)) / s2;
+			double k1 = 1.0;
+			double k2 = 1.0;
+			if (a < stiff_count) k1 = clampd(static_cast<double>(stiff_ptr[a]), 0.25, 2.0);
+			if (b < stiff_count) k2 = clampd(static_cast<double>(stiff_ptr[b]), 0.25, 2.0);
+			// 力 → 每 tick 的速度增量（除以质量），调用方直接加进速度。
+			const double magnitude = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * step_dt;
+			const double nx = dx / s;
+			const double ny = dy / s;
+			const double mass_b = scale_b * scale_b;
+			// 方向：a 沿 -(b−a) 被推、b 沿 +(b−a) 被推，即**互相远离**。
+			// （Cell Lab `cell.g += (x_self − x_other) * dA`，dA 在相交时为正。）
+			acc[static_cast<size_t>(a) * 2 + 0] -= nx * magnitude / mass_a;
+			acc[static_cast<size_t>(a) * 2 + 1] -= ny * magnitude / mass_a;
+			acc[static_cast<size_t>(b) * 2 + 0] += nx * magnitude / mass_b;
+			acc[static_cast<size_t>(b) * 2 + 1] += ny * magnitude / mass_b;
+		});
+	}
+	for (int i = 0; i < count * 2; ++i) {
+		out[i] = static_cast<float>(acc[static_cast<size_t>(i)]);
+	}
+	return forces;
+}
+
 Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		const PackedFloat32Array &pos_y, const PackedFloat32Array &prev_x,
 		const PackedFloat32Array &prev_y, const PackedByteArray &alive,
@@ -543,19 +636,30 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		double gap_ratio, double damping, int constraint_iterations,
 		double stiffness, double harden_gain, double harden_ratio,
 		double velocity_damping, double tear_ratio, double rotation_gain,
-		double rotation_max_step) {
+		double rotation_max_step,
+		const PackedFloat32Array &impulse_x, const PackedFloat32Array &impulse_y) {
 	PackedFloat32Array next_pos_x = pos_x;
 	PackedFloat32Array next_pos_y = pos_y;
 	PackedFloat32Array next_prev_x = prev_x;
 	PackedFloat32Array next_prev_y = prev_y;
 	PackedFloat32Array next_orientation = orientations;
 	const int count = alive.size();
+	// v0.62.0：接触力模型的冲量入口。数组为空时完全退回旧的「无外力」积分，
+	// 旧的 state hash 与 `PhysicsStepParityProbe` 的语义都不变。
+	const bool use_impulse = impulse_x.size() >= count && impulse_y.size() >= count;
+	const float *impulse_x_ptr = use_impulse ? impulse_x.ptr() : nullptr;
+	const float *impulse_y_ptr = use_impulse ? impulse_y.ptr() : nullptr;
 	for (int i = 0; i < count; ++i) {
 		if (alive[i] == 0) continue;
 		const double x = static_cast<double>(next_pos_x[i]);
 		const double y = static_cast<double>(next_pos_y[i]);
-		const double vx = x - static_cast<double>(next_prev_x[i]);
-		const double vy = y - static_cast<double>(next_prev_y[i]);
+		double vx = x - static_cast<double>(next_prev_x[i]);
+		double vy = y - static_cast<double>(next_prev_y[i]);
+		if (use_impulse) {
+			// 冲量已是「每 tick 的速度增量」（调用方已除以质量），这里只做加法。
+			vx += static_cast<double>(impulse_x_ptr[i]);
+			vy += static_cast<double>(impulse_y_ptr[i]);
+		}
 		next_prev_x.set(i, static_cast<float>(x));
 		next_prev_y.set(i, static_cast<float>(y));
 		next_pos_x.set(i, static_cast<float>(x + vx * damping));
@@ -809,8 +913,12 @@ void CellSpatial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("resolve_collisions_soft", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "softness", "link_a", "link_b", "link_gap_ratio", "link_length_ratio"),
 			&CellSpatial::resolve_collisions_soft,
 			DEFVAL(0.4), DEFVAL(0.15));
-	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step"),
-			&CellSpatial::step_verlet_and_links);
+	ClassDB::bind_method(D_METHOD("accumulate_contact_forces", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "link_a", "link_b", "contact_stiffness", "dt", "link_gap_ratio", "link_length_ratio"),
+			&CellSpatial::accumulate_contact_forces,
+			DEFVAL(1.0), DEFVAL(1.0 / 60.0), DEFVAL(0.4), DEFVAL(0.15));
+	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step", "impulse_x", "impulse_y"),
+			&CellSpatial::step_verlet_and_links,
+			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()));
 	ClassDB::bind_method(D_METHOD("sample_fields_nearest", "field_flat", "positions", "resolution", "center", "radius"),
 			&CellSpatial::sample_fields_nearest);
 	ClassDB::bind_method(D_METHOD("derive_link_rest_lengths", "radius_scales", "link_a", "link_b", "link_offsets", "cell_radius", "gap_ratio"),

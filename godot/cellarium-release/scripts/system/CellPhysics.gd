@@ -7,6 +7,12 @@ const COLLISION_ITERATIONS: int = 6
 ## v0.47.0：单轮软弹力碰撞每对推开的穿透比例。1.0 = 每 tick 消除一半穿透，
 ## 剩余由后续 tick 松弛（Cell Lab 手感：轻微重叠、不硬吸附）。
 const COLLISION_SOFTNESS: float = 1.0
+## v0.62.0：接触力模型的刚度系数。力取 Cell Lab `CellWorld` 的 `d50` 形式
+## （`(-s+r1-r2)(-s-r1+r2)(-s+r1+r2)(s+r1+r2)/s²`，量纲 长度²，相切 2r 处恰为 0），
+## 再除以 `(0.5/k1 + 0.5/k2) · s` 并按质量 ∝ scale² 分配。这个系数决定「被压多深才回弹」：
+## 太大像硬球、太小会互相穿过。标定方法是 `LinkContactProbe` 的 p10 与
+## `CollisionSoftProbe` 的 `max_pen`，两者同时落在旧位置投影的量级附近。
+const CONTACT_STIFFNESS: float = 1.0
 ## v0.52.1：Cell Lab 连接的端点间隙比例。`CellWorld` 连接求解里
 ## `d16 = min(r_a, r_b) * 0.4`，端点位于「中心 + (r − d16 + link.l) 沿 `朝向 + 局部角`」，
 ## 两端点重合时中心距 = r_a + r_b − 0.8·min(r_a, r_b) + 2·link_l。
@@ -146,6 +152,119 @@ static func resolve_collisions(cells: RefCounted, cell_radius: float, radius_sca
 	cells.set("cell_pos_y", pos_y)
 	return resolved
 
+## v0.62.0：接触力模型（原生 `CellSpatial.accumulate_contact_forces` 的回退实现）。
+## 返回 2N 交错数组，单位是「每 tick 的速度增量」（已除以质量）。
+## 形式与 Cell Lab `CellWorld` 的 `d50` 一致：纯代数、无超越函数、相切 2r 处恰为 0。
+## 已连接对两侧半径各缩 (gap − length)/2，使力在「连接静息距」归零。
+## 与原生逐位一致的前提：遍历顺序（a 升序、bucket 内升序）、算式顺序、每次累加都转 float32。
+static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
+		contact_stiffness: float = CONTACT_STIFFNESS, dt: float = 1.0 / 60.0,
+		link_gap_ratio: float = LINK_GAP_RATIO, link_length_ratio: float = LINK_LENGTH_RATIO) -> PackedFloat32Array:
+	var forces: PackedFloat32Array = PackedFloat32Array()
+	if cells == null or dt <= 0.0:
+		return forces
+	var count: int = int(cells.call("size"))
+	forces.resize(count * 2)
+	forces.fill(0.0)
+	if count <= 0:
+		return forces
+	# 累加必须用 double：原生用 `std::vector<double>` 一次舍入，若这里每次写回 float32，
+	# 会累积 ~1e-8 的偏差，240 tick 后 state hash 分叉（实测 tick=10 就开始不一致）。
+	var acc: PackedFloat64Array = PackedFloat64Array()
+	acc.resize(count * 2)
+	acc.fill(0.0)
+	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var alive: PackedByteArray = cells.get("cell_alive")
+	var radius_scales: PackedFloat32Array = cells.get("cell_radius_scale")
+	var stiffnesses: PackedFloat32Array = cells.get("cell_stiffness")
+	var link_a: PackedInt32Array = cells.get("link_cell_a")
+	var link_b: PackedInt32Array = cells.get("link_cell_b")
+	var linked: Dictionary = {}
+	for link_index in range(link_a.size()):
+		var la: int = link_a[link_index]
+		var lb: int = link_b[link_index]
+		if la < 0 or lb < 0 or la >= count or lb >= count or la == lb:
+			continue
+		linked[mini(la, lb) * count + maxi(la, lb)] = true
+	var effective_cell_size: float = 0.0
+	for i in range(count):
+		if alive[i] == 0 or i >= radius_scales.size():
+			continue
+		var scale_value: float = float(radius_scales[i])
+		if scale_value > effective_cell_size:
+			effective_cell_size = scale_value
+	if effective_cell_size <= 0.0:
+		effective_cell_size = 1.0
+	effective_cell_size = 2.0 * cell_radius * effective_cell_size
+	if effective_cell_size < 1.0:
+		effective_cell_size = 1.0
+	var buckets: Dictionary = {}
+	for i in range(count):
+		if alive[i] == 0:
+			continue
+		var cell_x: int = floori(pos_x[i] / effective_cell_size)
+		var cell_y: int = floori(pos_y[i] / effective_cell_size)
+		var key: int = _flat_key(cell_x, cell_y)
+		if not buckets.has(key):
+			buckets[key] = PackedInt32Array()
+		var bucket: PackedInt32Array = buckets[key]
+		bucket.append(i)
+		buckets[key] = bucket
+	var k_contact: float = contact_stiffness if contact_stiffness > 0.0 else 1.0
+	var shrink_ratio: float = (link_gap_ratio - link_length_ratio) * 0.5
+	for a in range(count):
+		if alive[a] == 0:
+			continue
+		var cell_x_a: int = floori(pos_x[a] / effective_cell_size)
+		var cell_y_a: int = floori(pos_y[a] / effective_cell_size)
+		var scale_a: float = float(radius_scales[a]) if a < radius_scales.size() else 1.0
+		var mass_a: float = scale_a * scale_a
+		for offset_y in range(-1, 2):
+			for offset_x in range(-1, 2):
+				var key_a: int = _flat_key(cell_x_a + offset_x, cell_y_a + offset_y)
+				if not buckets.has(key_a):
+					continue
+				var bucket_a: PackedInt32Array = buckets[key_a]
+				for b in bucket_a:
+					if b <= a:
+						continue
+					var scale_b: float = float(radius_scales[b]) if b < radius_scales.size() else 1.0
+					var r1: float = cell_radius * scale_a
+					var r2: float = cell_radius * scale_b
+					if linked.has(a * count + b):
+						var min_radius: float = minf(r1, r2)
+						var delta: float = shrink_ratio * min_radius
+						r1 -= delta
+						r2 -= delta
+						if r1 < 0.000001 or r2 < 0.000001:
+							continue
+					var dx: float = pos_x[b] - pos_x[a]
+					var dy: float = pos_y[b] - pos_y[a]
+					var s2: float = dx * dx + dy * dy
+					var sum_radius: float = r1 + r2
+					if s2 >= sum_radius * sum_radius or s2 <= 1e-12:
+						continue
+					var s: float = sqrt(s2)
+					var d50: float = ((-s + r1 - r2) * (-s - r1 + r2) * (-s + r1 + r2) * (s + r1 + r2)) / s2
+					var k1: float = 1.0
+					var k2: float = 1.0
+					if a < stiffnesses.size():
+						k1 = clampf(float(stiffnesses[a]), 0.25, 2.0)
+					if b < stiffnesses.size():
+						k2 = clampf(float(stiffnesses[b]), 0.25, 2.0)
+					var magnitude: float = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * dt
+					var nx: float = dx / s
+					var ny: float = dy / s
+					var mass_b: float = scale_b * scale_b
+					acc[a * 2 + 0] = acc[a * 2 + 0] - (nx * magnitude / mass_a)
+					acc[a * 2 + 1] = acc[a * 2 + 1] - (ny * magnitude / mass_a)
+					acc[b * 2 + 0] = acc[b * 2 + 0] + (nx * magnitude / mass_b)
+					acc[b * 2 + 1] = acc[b * 2 + 1] + (ny * magnitude / mass_b)
+	for i in range(count * 2):
+		forces[i] = acc[i]
+	return forces
+
 ## v0.47.0：Cell Lab 式单轮软弹力碰撞（原生 `CellSpatial.resolve_collisions_soft` 的回退实现）。
 ## 与 resolve_collisions 的差别：单轮、不迭代、不物化 pairs、先比平方再开方、
 ## 每对只推开穿透深度的一部分（softness），剩余穿透留到后续 tick 松弛。
@@ -250,7 +369,9 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 	cells.set("cell_pos_y", pos_y)
 	return resolved
 
-static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0) -> void:
+static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
+		impulse_x: PackedFloat32Array = PackedFloat32Array(),
+		impulse_y: PackedFloat32Array = PackedFloat32Array()) -> void:
 	if cells == null or dt <= 0.0:
 		return
 	var count: int = int(cells.call("size"))
@@ -259,13 +380,20 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0) -> void
 	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
 	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
+	# v0.62.0：接触力模型的冲量入口。空数组时与旧积分完全一致。
+	var use_impulse: bool = impulse_x.size() >= count and impulse_y.size() >= count
 	for i in range(count):
 		if alive[i] == 0:
 			continue
 		var x: float = pos_x[i]
 		var y: float = pos_y[i]
-		var next_x: float = x + (x - prev_x[i]) * DAMPING
-		var next_y: float = y + (y - prev_y[i]) * DAMPING
+		var vx: float = x - prev_x[i]
+		var vy: float = y - prev_y[i]
+		if use_impulse:
+			vx += impulse_x[i]
+			vy += impulse_y[i]
+		var next_x: float = x + vx * DAMPING
+		var next_y: float = y + vy * DAMPING
 		prev_x[i] = x
 		prev_y[i] = y
 		pos_x[i] = next_x

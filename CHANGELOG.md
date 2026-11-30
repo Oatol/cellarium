@@ -4,6 +4,73 @@
 
 ---
 
+## v0.62.0 — 接触改用 Cell Lab 式力模型（被压回弹 / 组织蠕动）（2026-11-30）
+
+**类型**：物理架构变更。新增原生 `CellSpatial.accumulate_contact_forces()`，
+`step_verlet_and_links()` 增加冲量入口；`CellPhysics` 同步 GDScript 实现。
+**改 state hash**（所有基线重建），`SCHEMA_VERSION` 保持 10，`GNP1` 不动。
+
+### 为什么换
+
+用户要「细胞被压后回弹、群体像真实组织那样蠕动」。位置投影做不到：它直接改位置、
+单轮消一半穿透，**没有速度**，所以推不动邻居、也不会回弹。Cell Lab 用的是
+「相交面积驱动的力 → 积分 → 速度」，两者在 `CellWorld.java` 的 `d50` 与 `h()` 里。
+
+### 改法
+
+1. **接触力**（原生 `accumulate_contact_forces`）：
+   `d50 = (-s+r1-r2)(-s-r1+r2)(-s+r1+r2)(s+r1+r2)/s²`（照抄 Cell Lab，纯代数、无超越函数），
+   `冲量 = d50 · k / (0.5/k1 + 0.5/k2) / s · dt`，按质量 `scale²` 分配，方向互相远离。
+   `s = r1+r2` 处 `d50 = 0` —— 与连接天然共存，不需要「跳过连接对」。
+2. **已连接对**：两侧半径各缩 `(gap − length)/2 = 0.25r`，使力在**连接静息距**归零，
+   与位置约束同目标（否则位置投影被移除后连接对会被压扁）。
+3. **积分**：`step_verlet_and_links()` 新增 `impulse_x/y` 可选参数，
+   `v = (x − prev) + impulse`，再 `x += v·damping`。空数组时完全退回旧行为。
+4. **GDScript 回退**同步实现，累加必须用 `PackedFloat64Array`（见下）。
+5. `CELLARIUM_CONTACT_MODEL=projection` 可回退旧路径做同会话 A/B。
+
+### 效果
+
+- **回弹收敛**（两细胞初始重叠 12.5%、行为权重清零）：距离 14.14 → 15.97（相切 16），
+  **无过冲**；径向速度 0.14 → 0.0023，**单调衰减**（`ContactBounceProbe` 8/0）。
+- **连接对不再被压扁**：`LinkContactProbe` p10=0.727、median=0.786、below 0.70 = 3.0%，
+  与 v0.61.0 的位置投影相当（p10=0.727、median=0.764）。
+- 分裂弹开（`DivisionKickProbe`）：glue_on 峰值 1.153、稳定 0.808（静息 0.75），通过。
+
+### 踩过的坑
+
+- **力的方向写反**：第一版 `out[a] += nx·mag` 把细胞推向彼此，连接对压得更狠
+  （p10 从 0.727 掉到 0.433）。Cell Lab 是 `cell.g += (x_self − x_other)·dA`，即远离。
+- **GDScript 用 `PackedFloat32Array` 累加**：每元素写回都舍入到 float32，与原生
+  `std::vector<double>` 一次舍入差 ~1e-8，`NativeParityProbe` 在 tick=10 就分叉。
+  改用 `PackedFloat64Array` 累加、最后统一转 float32 后逐位一致。
+- **接触刚度不能大**：`k=5` 在深重叠（分裂出生距 0.2r）时 `d50/s` 爆炸，
+  一 tick 把细胞弹到 3.3r，`DivisionKickProbe` 失败。`k=1` 全绿；`k=100` 直接飞出 28。
+- **SmokeTest 的演示个体只跑 12 帧**：位置投影几 tick 就分开，力模型需要约 30 tick。
+  补了 30 帧稳定期；同时把「未连接对必须相切」放宽到「不得小于静息距」——
+  组织内未连接对会被共享邻居挤到 13.2（相切 16），这是力模型的正常结果，
+  真正的「压扁」由 `LinkContactProbe` 守。
+
+### 闸门
+
+- 新增 `ContactBounceProbe 8/0`（回弹：起点重叠、终点贴近相切、无过冲、距离单调、
+  初速为正、末速归零、速度单调衰减），已登记 manifest。
+- `NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、`LinkContactProbe 4/0`、
+  `SmokeTest SCRIPTS=109 FAILURES=0`、`DivisionKickProbe 0`、`LinkDeriveProbe 0`、
+  `SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、`SplitBandProbe 4/0`、
+  `PreviewExtentProbe 20/0`、`CellSlotReuseProbe 32/0`、`ContactChordProbe 25/0`、
+  `CellParamsTextureProbe 9/0`、`BehaviorInputProbe 7/0`。
+- 渲染类闸门（`ShaderMembraneProbe` / `CellExtentProbe` / `MembraneLayerProbe`）本次未跑：
+  未改渲染层，且需要窗口。
+
+### 遗留
+
+- 角速度 / 滚动未做：细胞目前只有平移自由度，接触不传递力矩。要做需要新增物理角速度、
+  转动惯量与渲染旋转，属独立一版。
+- 高密度下未连接对仍会被挤（884 细胞 p10≈0.39），与 Cell Lab 一致。
+
+---
+
 ## v0.61.0 — 已连接细胞的接触目标改取静息距（修「细胞被切得太深」）（2026-11-30）
 
 **类型**：物理缺陷修复 + 闸门扩面。改 `CellSpatial.resolve_collisions_soft`（原生）与

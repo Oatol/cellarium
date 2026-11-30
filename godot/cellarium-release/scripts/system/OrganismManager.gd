@@ -491,6 +491,31 @@ func advance_physics_tick(dt: float) -> void:
 	else:
 		CELL_PHYSICS_SCRIPT.call("derive_link_rest_lengths", cells, cell_radius)
 	perf_probe.call("end", "phys_link_derive")
+	# v0.62.0：接触力模型。先把接触力累加成「每 tick 的速度增量」，随积分一起施加，
+	# 不再做位置投影 —— 位置投影是硬边界（2r 处必须给 contact 参数），力模型在 2r 处
+	# 自然归零，所以「被压后回弹」和「组织蠕动」才成立。
+	# CELLARIUM_CONTACT_MODEL=projection 可回退到旧路径做同会话 A/B。
+	var force_model: bool = OS.get_environment("CELLARIUM_CONTACT_MODEL") != "projection"
+	var impulse_x: PackedFloat32Array = PackedFloat32Array()
+	var impulse_y: PackedFloat32Array = PackedFloat32Array()
+	if force_model and native_spatial != null and dt > 0.0 \
+			and native_spatial.has_method("accumulate_contact_forces"):
+		perf_probe.call("begin", "phys_contact_force")
+		var forces: PackedFloat32Array = native_spatial.call("accumulate_contact_forces",
+			cells.get("cell_pos_x"), cells.get("cell_pos_y"), cells.get("cell_alive"),
+			cells.get("cell_radius_scale"), cells.get("cell_stiffness"),
+			cell_radius, 0.0,
+			cells.get("link_cell_a"), cells.get("link_cell_b"),
+			float(physics_constants.get("CONTACT_STIFFNESS", 1.0)), dt,
+			float(physics_constants.get("LINK_GAP_RATIO", 0.4)),
+			float(physics_constants.get("LINK_LENGTH_RATIO", 0.15))) as PackedFloat32Array
+		var impulse_count: int = int(forces.size() / 2)
+		impulse_x.resize(impulse_count)
+		impulse_y.resize(impulse_count)
+		for impulse_index in range(impulse_count):
+			impulse_x[impulse_index] = forces[impulse_index * 2]
+			impulse_y[impulse_index] = forces[impulse_index * 2 + 1]
+		perf_probe.call("end", "phys_contact_force")
 	if native_spatial != null and dt > 0.0:
 		perf_probe.call("begin", "phys_verlet")
 		var stepped: Dictionary = native_spatial.call("step_verlet_and_links",
@@ -509,7 +534,8 @@ func advance_physics_tick(dt: float) -> void:
 			float(physics_constants.get("LINK_VELOCITY_DAMPING", 0.12)),
 			float(physics_constants.get("LINK_TEAR_RATIO", 2.4)),
 			float(physics_constants.get("LINK_ROTATION_GAIN", 0.10)),
-			float(physics_constants.get("LINK_ROTATION_MAX_STEP", 0.08)))
+			float(physics_constants.get("LINK_ROTATION_MAX_STEP", 0.08)),
+			impulse_x, impulse_y)
 		perf_probe.call("end", "phys_verlet")
 		perf_probe.call("begin", "phys_verlet_write")
 		cells.set("cell_pos_x", stepped["pos_x"])
@@ -527,7 +553,21 @@ func advance_physics_tick(dt: float) -> void:
 		perf_probe.call("end", "phys_verlet_write")
 	else:
 		perf_probe.call("begin", "phys_verlet_fallback")
-		CELL_PHYSICS_SCRIPT.call("step", cells, dt, cell_radius)
+		var fallback_impulse_x: PackedFloat32Array = PackedFloat32Array()
+		var fallback_impulse_y: PackedFloat32Array = PackedFloat32Array()
+		if force_model:
+			var fallback_forces: PackedFloat32Array = CELL_PHYSICS_SCRIPT.call("accumulate_contact_forces",
+				cells, cell_radius,
+				float(physics_constants.get("CONTACT_STIFFNESS", 1.0)), dt,
+				float(physics_constants.get("LINK_GAP_RATIO", 0.4)),
+				float(physics_constants.get("LINK_LENGTH_RATIO", 0.15))) as PackedFloat32Array
+			var fallback_count: int = int(fallback_forces.size() / 2)
+			fallback_impulse_x.resize(fallback_count)
+			fallback_impulse_y.resize(fallback_count)
+			for fallback_index in range(fallback_count):
+				fallback_impulse_x[fallback_index] = fallback_forces[fallback_index * 2]
+				fallback_impulse_y[fallback_index] = fallback_forces[fallback_index * 2 + 1]
+		CELL_PHYSICS_SCRIPT.call("step", cells, dt, cell_radius, fallback_impulse_x, fallback_impulse_y)
 		perf_probe.call("end", "phys_verlet_fallback")
 	if native_spatial != null:
 		# v0.47.0：Cell Lab 式单轮软弹力碰撞。旧 resolve_collisions 是 6 轮迭代 +
@@ -536,7 +576,10 @@ func advance_physics_tick(dt: float) -> void:
 		# 实测（CollisionSoftProbe，六方密堆等密度）：1024 细胞 1732→72µs、
 		# 3000 细胞 9368→229µs。手感为软弹力，穿透残余与旧路径 6 轮后同量级。
 		perf_probe.call("begin", "phys_collision")
-		if soft_collision_enabled and native_spatial.has_method("resolve_collisions_soft"):
+		if force_model and impulse_x.size() > 0:
+			# v0.62.0：力模型已在积分前施加接触冲量，这里不再做位置投影。
+			perf_probe.call("end", "phys_collision")
+		elif soft_collision_enabled and native_spatial.has_method("resolve_collisions_soft"):
 			var coll: Dictionary = native_spatial.call("resolve_collisions_soft",
 				cells.get("cell_pos_x"), cells.get("cell_pos_y"), cells.get("cell_alive"),
 				cells.get("cell_radius_scale"), cells.get("cell_stiffness"),
@@ -559,6 +602,10 @@ func advance_physics_tick(dt: float) -> void:
 			cells.set("cell_pos_x", legacy["pos_x"])
 			cells.set("cell_pos_y", legacy["pos_y"])
 			perf_probe.call("end", "phys_collision_write")
+	elif force_model:
+		# v0.62.0：力模型已在 step 前施加接触冲量，不再做位置投影。
+		perf_probe.call("begin", "phys_collision_fallback")
+		perf_probe.call("end", "phys_collision_fallback")
 	elif soft_collision_enabled:
 		perf_probe.call("begin", "phys_collision_fallback")
 		CELL_PHYSICS_SCRIPT.call("resolve_collisions_soft", cells, cell_radius,

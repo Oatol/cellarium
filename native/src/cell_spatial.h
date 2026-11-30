@@ -71,6 +71,22 @@ public:
 			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 			double link_gap_ratio = 0.4, double link_length_ratio = 0.15);
 
+	// v0.62.0: 力模型接触。返回 count*2 的交错冲量（fx, fy），单位是「每 tick 的速度增量」。
+	// 形式照抄 Cell Lab `CellWorld` 的 `d50`（纯代数、无超越函数）：
+	//   d50 = (-s+r1-r2)(-s-r1+r2)(-s+r1+r2)(s+r1+r2) / s²
+	// 在相切 s = r1+r2 处恰好为 0，因此与连接弹簧/位置约束天然共存，不需要「跳过连接对」。
+	// **已连接对同样施加接触力**，但两侧半径各缩 `gap_ratio − length_ratio`
+	// （= 0.25r），使力在「连接静息距」而非相切距归零 —— 与位置约束同目标，
+	// 这样位置投影被移除后连接对不会被压扁（v0.61.0 的效果得以保留）。
+	// 刚度按调和平均分配（Cell Lab 同式），质量 ∝ scale²。
+	PackedFloat32Array accumulate_contact_forces(const PackedFloat32Array &pos_x,
+			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+			const PackedFloat32Array &radius_scales,
+			const PackedFloat32Array &stiffnesses, double cell_radius, double cell_size,
+			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
+			double contact_stiffness, double dt,
+			double link_gap_ratio = 0.4, double link_length_ratio = 0.15);
+
 	// v0.34.0: exact port of CellPhysics.step() Verlet integration plus
 	// _solve_links() constraint iterations. Side-effect-free; returns new arrays.
 	// v0.52.1: 连接求解从刚性 PBD 投影改为软弹簧（Cell Lab `CellWorld` 连接力模型的
@@ -90,7 +106,9 @@ public:
 			double gap_ratio, double damping, int constraint_iterations,
 			double stiffness, double harden_gain, double harden_ratio,
 			double velocity_damping, double tear_ratio, double rotation_gain,
-			double rotation_max_step);
+			double rotation_max_step,
+			const PackedFloat32Array &impulse_x = PackedFloat32Array(),
+			const PackedFloat32Array &impulse_y = PackedFloat32Array());
 
 	// v0.52.1: 每 tick 由当前半径派生连接的静止长度。Cell Lab 的静止目标不是常量，
 	// 而是「两侧端点重合」：端点位于中心 + (r − gap_ratio·min(r_a,r_b)) 沿连接方向，
