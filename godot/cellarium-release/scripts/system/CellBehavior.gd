@@ -70,13 +70,20 @@ static func build_organism_thrust(cells: RefCounted, organism_count: int, intent
 const PARALLEL_MIN_CELLS: int = 256
 const PARALLEL_MAX_TASKS: int = 16
 
-static func initialize_weights(cells: RefCounted, cell_index: int, genome_hash: int) -> bool:
+static func initialize_weights(cells: RefCounted, cell_index: int, genome_hash: int,
+		template: PackedFloat32Array = PackedFloat32Array()) -> bool:
 	if cell_index < 0 or cell_index >= int(cells.call("size")):
 		return false
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = _derive_seed(genome_hash, cell_index)
 	var weights: PackedFloat32Array = cells.get("neural_weights")
 	var start: int = cell_index * WEIGHT_COUNT
+	# v0.67.0：基因组带权重模板时直接用（玩家设计的策略），否则按 hash 随机播种。
+	if template.size() == WEIGHT_COUNT:
+		for weight_index in range(WEIGHT_COUNT):
+			weights[start + weight_index] = template[weight_index]
+		cells.set("neural_weights", weights)
+		return true
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = _derive_seed(genome_hash, cell_index)
 	for weight_index in range(WEIGHT_COUNT):
 		weights[start + weight_index] = rng.randf_range(-0.25, 0.25)
 	cells.set("neural_weights", weights)

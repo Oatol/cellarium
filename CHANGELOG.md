@@ -4,6 +4,44 @@
 
 ---
 
+## v0.67.0 — 神经权重编辑器（D3）（2026-11-30）
+
+**类型**：编辑器能力。改 `Genome` / `CellBehavior` / `OrganismManager` / `DevEditorPanel`。
+**不动物理、不动 state hash 的算法**（权重来源变了，但 hash 覆盖的仍是 `neural_weights` 本身），
+`GNP1` 不动。
+
+### 数据层
+
+- `Genome.neural_weights`（64 个 float，空 = 随机）：玩家的策略模板。
+- `CellBehavior.initialize_weights()` 加 `template` 参数，长度匹配时原样采用，
+  否则回退到按 genome hash 随机播种（旧行为）。
+- `OrganismManager.register_zygote` 传 `genome.neural_weights`，所以**设计的策略会遗传给子代**。
+
+### 编辑器
+
+`DevEditorPanel` 中间栏底部加「神经权重（10 → 4 → 6）」页：
+
+- 一个下拉选节点：`隐层 h0..h3` / `输出 · 前进/转向/攻击/吞噬/分泌/静止`
+- 选中后只显示它下面那排权重（隐层 10 个 / 输出 4 个），避免一屏 64 个滑块
+- 输入带语义标签（营养 / 温度 / 氧气 / 光照 / 信号 / 同类 / 异类 / 能量 / 营养梯度 / 信号梯度）
+- 滑块范围 −1.5..1.5，直接写 `draft.neural_weights`
+
+呈现方式参考 Alien：**点选输出神经元 → 调它的输入权重**，而不是铺一张矩阵。
+
+### 闸门
+
+- 新增 `tools/GenomeWeightProbe.gd`（3 项）：基因组必须携带 64 权重模板；
+  建细胞必须**原样采用**模板（逐元素 < 1e-6）；空模板必须回退到随机播种。已登记 manifest。
+- `SmokeTest SCRIPTS=113 FAILURES=0`（含 `DevEditorPanel` 解析）。
+
+### 已知限制
+
+- **权重不进 GNP1**：GNP1 没有扩展块机制，加字段要动二进制格式。所以导出/导入基因组
+  （`.gnp1` 文件）**会丢权重**。运行时与存档（每细胞 `neural_weights`）都保留。
+- **UI 未做自动化验证**：headless 只验证解析与数据层，滑块的实际手感需要窗口手测。
+
+---
+
 ## v0.66.0 — 行为输入 8→10，梯度占独立槽（2026-11-30）
 
 **类型**：网络维度扩展。改 `CellNeural` / `CellSpatial` / `CellArray` / `CellBehavior` /

@@ -25,6 +25,15 @@ const MAX_DEV_INSTRUCTIONS: int = 64
 const CHANNEL_NAMES: Array[String] = ["营养0", "温度1", "氧气2", "光照3", "信号4"]
 const GENE_SLOT_COUNT: int = 40
 const RESPIRATION: Array[String] = ["兼性", "好氧", "厌氧"]
+## v0.67.0：神经权重编辑器。输入 10 → 隐层 4 → 输出 6，共 64 个权重。
+## 呈现方式：选一个隐层/输出节点，只显示它下面那一排权重（10 或 4 个），避免一屏 64 个滑块。
+const NEURAL_INPUT_NAMES: Array[String] = [
+	"营养", "温度", "氧气", "光照", "信号", "同类", "异类", "能量", "营养梯度", "信号梯度"]
+const NEURAL_OUTPUT_NAMES: Array[String] = ["前进", "转向", "攻击", "吞噬", "分泌", "静止"]
+const NEURAL_INPUT_COUNT: int = 10
+const NEURAL_HIDDEN_COUNT: int = 4
+const NEURAL_OUTPUT_COUNT: int = 6
+const NEURAL_WEIGHT_COUNT: int = NEURAL_INPUT_COUNT * NEURAL_HIDDEN_COUNT + NEURAL_HIDDEN_COUNT * NEURAL_OUTPUT_COUNT
 
 ## v0.13.0：Macro 编辑器字段作为可编辑草案展示；只改本面板 Dictionary，
 ## 不进入 dev_program。v0.14.1 例外：make_glue 映射到已存在的 Genome.flags bit0。
@@ -61,6 +70,12 @@ var _param_c: SpinBox = null
 var _param_hint: Label = null
 var _trait_sliders: Array[HSlider] = []
 var _trait_labels: Array[Label] = []
+## v0.67.0：神经权重页。`_neural_target_index` 0..3 = 隐层 h0..h3，4..9 = 输出 o0..o5。
+var _neural_target: OptionButton = null
+var _neural_rows: VBoxContainer = null
+var _neural_sliders: Array[HSlider] = []
+var _neural_value_labels: Array[Label] = []
+var _neural_target_index: int = 0
 var _timeline_rows: HBoxContainer = null
 var _summary_label: Label = null
 var _respiration_option: OptionButton = null
@@ -344,9 +359,98 @@ func _build_left_panel() -> Control:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 10)
 	box.add_child(note)
+	box.add_child(_build_neural_section())
+
 	margin.add_child(box)
 	panel.add_child(margin)
 	return panel
+
+## v0.67.0：神经权重页。选中一个节点 → 显示它的输入权重（隐层 10 个 / 输出 4 个）。
+## 权重存 `draft.neural_weights`，建细胞时 `CellBehavior.initialize_weights` 优先用它，
+## 因此玩家设计的策略会遗传给子代（不进 GNP1，见 Genome 字段注释）。
+func _build_neural_section() -> Control:
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_child(_make_section_title("神经权重（10 → 4 → 6）"))
+	_neural_target = OptionButton.new()
+	for i in range(NEURAL_HIDDEN_COUNT):
+		_neural_target.add_item("隐层 h%d" % i)
+	for o in range(NEURAL_OUTPUT_COUNT):
+		_neural_target.add_item("输出 · %s" % NEURAL_OUTPUT_NAMES[o])
+	_neural_target.item_selected.connect(_on_neural_target_changed)
+	box.add_child(_neural_target)
+	var hint: Label = Label.new()
+	hint.text = "选一项 → 调它下面那排权重（隐层 10 个 / 输出 4 个）"
+	hint.add_theme_font_size_override("font_size", 9)
+	box.add_child(hint)
+	_neural_rows = VBoxContainer.new()
+	box.add_child(_neural_rows)
+	_rebuild_neural_rows()
+	return box
+
+func _on_neural_target_changed(index: int) -> void:
+	_neural_target_index = index
+	_rebuild_neural_rows()
+
+func _neural_weight_index(offset: int) -> int:
+	if _neural_target_index < NEURAL_HIDDEN_COUNT:
+		return _neural_target_index * NEURAL_INPUT_COUNT + offset
+	var out_index: int = _neural_target_index - NEURAL_HIDDEN_COUNT
+	return NEURAL_HIDDEN_COUNT * NEURAL_INPUT_COUNT + out_index * NEURAL_HIDDEN_COUNT + offset
+
+func _rebuild_neural_rows() -> void:
+	if _neural_rows == null:
+		return
+	for child in _neural_rows.get_children():
+		child.queue_free()
+	_neural_sliders.clear()
+	_neural_value_labels.clear()
+	var is_hidden: bool = _neural_target_index < NEURAL_HIDDEN_COUNT
+	var count: int = NEURAL_INPUT_COUNT if is_hidden else NEURAL_HIDDEN_COUNT
+	for k in range(count):
+		var row: HBoxContainer = HBoxContainer.new()
+		var label: Label = Label.new()
+		label.text = "← " + (NEURAL_INPUT_NAMES[k] if is_hidden else "h%d" % k)
+		label.custom_minimum_size = Vector2(84, 0)
+		label.add_theme_font_size_override("font_size", 10)
+		var slider: HSlider = HSlider.new()
+		slider.min_value = -1.5
+		slider.max_value = 1.5
+		slider.step = 0.01
+		slider.custom_minimum_size = Vector2(150, 0)
+		slider.value_changed.connect(_on_neural_weight_changed.bind(k))
+		var value_label: Label = Label.new()
+		value_label.custom_minimum_size = Vector2(44, 0)
+		value_label.add_theme_font_size_override("font_size", 10)
+		row.add_child(label)
+		row.add_child(slider)
+		row.add_child(value_label)
+		_neural_rows.add_child(row)
+		_neural_sliders.append(slider)
+		_neural_value_labels.append(value_label)
+	_refresh_neural_rows()
+
+func _on_neural_weight_changed(value: float, offset: int) -> void:
+	if draft == null:
+		return
+	var weights: PackedFloat32Array = draft.get("neural_weights")
+	if weights.size() != NEURAL_WEIGHT_COUNT:
+		weights.resize(NEURAL_WEIGHT_COUNT)
+		weights.fill(0.0)
+	weights[_neural_weight_index(offset)] = value
+	draft.set("neural_weights", weights)
+	if offset < _neural_value_labels.size():
+		_neural_value_labels[offset].text = "%.2f" % value
+
+func _refresh_neural_rows() -> void:
+	if draft == null or _neural_sliders.is_empty():
+		return
+	var weights: PackedFloat32Array = draft.get("neural_weights")
+	for offset in range(_neural_sliders.size()):
+		var index: int = _neural_weight_index(offset)
+		var value: float = float(weights[index]) if index < weights.size() else 0.0
+		_neural_sliders[offset].set_value_no_signal(value)
+		if offset < _neural_value_labels.size():
+			_neural_value_labels[offset].text = "%.2f" % value
 
 ## Cell Lab 的 40 Gene 槽在本项目只做可视化：前 8 槽对应 GNP1 八性状，
 ## 后 32 槽是只读占位（GNP1 冻结，不臆造字段、不写入编码）。
@@ -1040,6 +1144,8 @@ func _refresh_traits() -> void:
 		var value: int = int(traits[i]) if i < traits.size() else 0
 		_trait_sliders[i].set_value_no_signal(float(value))
 		_trait_labels[i].text = str(value)
+	# v0.67.0：换基因组时神经权重页也要跟着刷新。
+	_refresh_neural_rows()
 	_refresh_gene_slots()
 
 func _refresh_timeline() -> void:

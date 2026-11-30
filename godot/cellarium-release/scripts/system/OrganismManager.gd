@@ -1483,7 +1483,8 @@ func register_zygote(genome_id: int, species_id: int, parent_id: int, genome: Re
 	if bool(GENOME_SCRIPT.call("has_modes", stored_genome)):
 		initial_telomere = int(GENOME_SCRIPT.call("get_mode", stored_genome, 0).get("telomere", -1))
 	cells.call("set_cell_telomere", cell_index, initial_telomere)
-	CELL_BEHAVIOR_SCRIPT.call("initialize_weights", cells, cell_index, int(genome.call("hash")))
+	CELL_BEHAVIOR_SCRIPT.call("initialize_weights", cells, cell_index, int(genome.call("hash")),
+		genome.get("neural_weights"))
 	organisms.call("add_developed_cell", org_id, cell_index, int(DEVELOPMENT_RULES_SCRIPT.call("expected_cell_count", genome)))
 	# add_developed_cell 会把状态改回 DEVELOPING；基因模式出生即成熟，必须恢复初值。
 	# 这正是「能量很高却不分裂」的根因：个体永远卡在发育期，自主生命周期不会触发。

@@ -97,6 +97,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/SpinRollProbe.gd",
 	# v0.66.0：趋化链路闸门（槽 8 必须承载营养梯度且前进输出跟随它）。
 	"res://tools/ChemotaxisProbe.gd",
+	# v0.67.0：基因组神经权重模板闸门（建细胞必须原样采用模板，空模板回退随机）。
+	"res://tools/GenomeWeightProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -848,7 +850,9 @@ func _check_cell_behavior() -> bool:
 		push_error("SmokeTest: divided cells must inherit identical neural weights")
 		return false
 	var next_cell: int = int(first_cells.call("append_cell", 0, Vector2(2, 0), 0.2, 0))
-	if not bool(behavior.call("initialize_weights", first_cells, next_cell, 12345)) or first_cells.get("neural_weights").slice(112, 168) == parent_weights:
+	# v0.66.0：权重数随输入维度变化（56 → 64），不能硬编码 112/168。
+	var wc: int = int((cells_script.get_script_constant_map() as Dictionary).get("NEURAL_WEIGHT_COUNT", 64))
+	if not bool(behavior.call("initialize_weights", first_cells, next_cell, 12345)) or first_cells.get("neural_weights").slice(wc * 2, wc * 3) == parent_weights:
 		push_error("SmokeTest: each cell must derive distinct deterministic weights from its index")
 		return false
 	var neighbors: Dictionary = {0: [], 1: []}

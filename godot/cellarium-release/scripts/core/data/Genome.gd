@@ -201,6 +201,11 @@ var color_g: float = 0.88
 var color_b: float = 0.75
 ## v0.17.0：多模式基因组与全基因组传递率缺省。modes 为空时所有旧字段/旧 hash 完全不变。
 var modes: Array[Dictionary] = []
+## v0.67.0：神经权重模板（10×4 + 4×6 = 64 个）。空数组 = 用 genome hash 随机播种（旧行为）。
+## 编辑器的「神经」页写这里；建细胞时 `CellBehavior.initialize_weights` 优先用它，
+## 所以玩家设计的策略会遗传给子代。**不进 GNP1**（GNP1 无扩展块，加字段要动二进制格式），
+## 但会随存档的每细胞 `neural_weights` 保留。
+var neural_weights: PackedFloat32Array = PackedFloat32Array()
 var transfer_rate: float = DEFAULT_TRANSFER_RATE
 ## v0.18.0：个体细胞数上限，-1 无限；不进 GNP1，旧 payload/存档缺字段回退 max_divisions+1。
 var max_cells_per_organism: int = UNLIMITED_CELLS
