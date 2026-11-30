@@ -183,6 +183,7 @@ func _refresh_inspection() -> void:
 	var lines: Array[String] = [
 		"细胞 #%d · 个体 #%d · tick %d" % [int(info.get("cell_index", -1)), int(info.get("org_id", -1)), int(info.get("tick", -1))],
 		"类型 %d %s · 半径 %.2f · 连接 %d" % [type_id, type_label, float(info.get("radius", 0.0)), int(info.get("links", 0))],
+		"黏附 %s · 连接上限 %d" % ["开" if bool(info.get("make_glue", false)) else "关", int(info.get("link_limit", 0))],
 		"能量 %.4f · 健康 %.4f · 年龄 %d tick" % [float(info.get("energy", 0.0)), float(info.get("health", 0.0)), int(info.get("age", 0))],
 		"物种 #%d · 位置 (%.2f, %.2f)" % [int(info.get("species_id", -1)), position.x, position.y],
 		"场采样："

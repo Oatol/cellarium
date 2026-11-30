@@ -325,6 +325,19 @@ func get_live_inspection() -> Dictionary:
 	base["position"] = cells.call("get_position", index)
 	base["radius"] = cell_radius
 	base["links"] = int(cells.get("cell_link_count")[index])
+	# v0.71.0：诊断「为什么没有连接」—— 黏附开关与连接上限直接决定建连是否发生。
+	var info_genome: RefCounted = null
+	if org_id >= 0 and org_id < int(organisms.get("org_genome_id").size()):
+		var genome_id: int = int(organisms.get("org_genome_id")[org_id])
+		if genome_id >= 0 and genome_id < genomes.size():
+			info_genome = genomes[genome_id] as RefCounted
+	if info_genome != null:
+		var info_mode: Dictionary = _mode_for_cell(info_genome, index)
+		base["make_glue"] = bool(info_mode.get("make_glue", true))
+		base["link_limit"] = clampi(int(info_mode.get("max_connections", 4)), 0, 16)
+	else:
+		base["make_glue"] = false
+		base["link_limit"] = 0
 	base["species_id"] = int(organisms.get("org_species_id")[org_id]) if org_id >= 0 and org_id < int(organisms.get("org_species_id").size()) else -1
 	base["age"] = int(organisms.get("org_age")[org_id]) if org_id >= 0 and org_id < int(organisms.get("org_age").size()) else -1
 	base["health"] = float(organisms.get("org_health")[org_id]) if org_id >= 0 and org_id < int(organisms.get("org_health").size()) else 0.0
