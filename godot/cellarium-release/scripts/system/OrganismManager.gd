@@ -412,7 +412,8 @@ func advance_physics_tick(dt: float) -> void:
 			var inputs_grid: PackedFloat32Array = native_spatial.call("collect_inputs_grid",
 				cells.get("cell_pos_x"), cells.get("cell_pos_y"), cells.get("cell_energy"),
 				cells.get("cell_alive"), cells.get("cell_type"),
-				fields_flat, sample_indices, 64.0, 1.0,
+				fields_flat, sample_indices, 64.0,
+				float(CELL_BEHAVIOR_SCRIPT.get_script_constant_map().get("ENERGY_INPUT_REFERENCE", 0.05)),
 				field_baseline, field_scale) as PackedFloat32Array
 			# v0.60：把「前方 − 脚下」的营养梯度写进输入槽 1（温度槽）。
 			# 单点浓度无法表达方向，实测只喂前瞻值时聚集比仍是 0.98；加了差分才可能趋化。
@@ -811,7 +812,7 @@ func _build_behavior_environment() -> Dictionary:
 		"neighbor_offsets": neighbor_offsets,
 		"neighbor_values": neighbor_values,
 		"neighbors": [],
-		"energy_max": 1.0
+		"energy_max": float(CELL_BEHAVIOR_SCRIPT.get_script_constant_map().get("ENERGY_INPUT_REFERENCE", 0.05))
 	}
 
 func _compute_behavior_outputs() -> Array[PackedFloat32Array]:
@@ -877,6 +878,7 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
 	var types: PackedByteArray = cells.get("cell_type")
+	var behavior_intents: PackedFloat32Array = cells.get("behavior_intents")
 	var positions: PackedFloat32Array = cells.get("cell_pos_x")
 	var positions_y: PackedFloat32Array = cells.get("cell_pos_y")
 	var org_alive_flags: PackedByteArray = organisms.get("org_alive")
@@ -967,7 +969,14 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 			var has_fields: bool = sample_index >= 0 and field_offset + 5 <= field_samples.size()
 			var oxygen: float = clampf(float(field_samples[field_offset + 2]), 0.0, 1.0) if has_fields else 0.0
 			var respiration: Dictionary = RESPIRATION_RULES_SCRIPT.call("evaluate", int(respiration_values[org_id]), oxygen, facultative_aerobic_efficiency)
-			var feeding_factor: float = 0.25 + 1.5 * float(priority_values[org_id])
+			# v0.63.0：输出[3]（吞噬）调制摄食速率，与原生同式。
+			var feeding_boost: float = 1.0
+			var feeding_intent_index: int = cell_index * 6 + 3
+			if feeding_intent_index >= 0 and feeding_intent_index < behavior_intents.size():
+				var feeding_intent: float = float(behavior_intents[feeding_intent_index])
+				if feeding_intent > 0.0:
+					feeding_boost += minf(feeding_intent, 1.0)
+			var feeding_factor: float = (0.25 + 1.5 * float(priority_values[org_id])) * feeding_boost
 			var light_factor: float = 1.75 - 1.5 * float(priority_values[org_id])
 			var food_gain: float = 0.0
 			if types[cell_index] == CELL_TYPE_ZYGOTE:
@@ -1389,7 +1398,8 @@ func _apply_signal_secretion(dt: float) -> void:
 		if alive[cell_index] == 0:
 			continue
 		var intent: PackedFloat32Array = CELL_BEHAVIOR_SCRIPT.call("get_intents", cells, cell_index)
-		var amount: float = maxf(0.0, float(intent[3])) * dt
+		# v0.63.0：分泌是输出[4]；[3] 改为吞噬（调制摄食速率）。
+		var amount: float = maxf(0.0, float(intent[4])) * dt
 		if amount > 0.0:
 			environment_manager.call("add_signal_source", Vector2(pos_x[cell_index], pos_y[cell_index]), amount)
 

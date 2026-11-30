@@ -102,7 +102,9 @@ Dictionary CellNeural::collect_signal_sources(const PackedByteArray &alive,
 	const int count = alive.size();
 	for (int cell_index = 0; cell_index < count; ++cell_index) {
 		if (alive[cell_index] == 0) continue;
-		const int intent_index = cell_index * OUTPUT_COUNT + 3;
+		// v0.63.0：分泌信号是输出[4]（0=前进 1=转向 2=攻击 3=吞噬 4=分泌 5=静止），
+		// 原来错位到 [3]，把「吞噬」意图当成了分泌。
+		const int intent_index = cell_index * OUTPUT_COUNT + 4;
 		if (intent_index >= intents.size()) continue;
 		const double amount = (static_cast<double>(intents[intent_index]) > 0.0
 				? static_cast<double>(intents[intent_index]) : 0.0) * dt;

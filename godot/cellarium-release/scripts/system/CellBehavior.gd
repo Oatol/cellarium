@@ -1,6 +1,10 @@
 extends RefCounted
 ## Deterministic per-cell 8 -> 4 -> 6 behavior network and movement intent.
 
+## v0.63.0：能量比输入的参考能量。原来除以 1.0，而实际细胞能量只有 0.015–0.05，
+## 归一化后恒在 0.035 附近（std 0.007），8 个输入里又少一个有区分度的。
+## 取分裂阈值典型值 0.05：饱食（0.05）满格、饥饿（0.01）为 0.2。
+const ENERGY_INPUT_REFERENCE: float = 0.05
 const INPUT_COUNT: int = 8
 const HIDDEN_COUNT: int = 4
 const OUTPUT_COUNT: int = 6
@@ -278,7 +282,10 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 		var steer: float = thrust[cell_index * 2 + 1] if use_thrust else outputs[start + 1]
 		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * dt, TAU)
 		orientations[cell_index] = orientation
-		var speed: float = forward * max_speed * dt
+		# v0.63.0：输出[5]（静止）抑制位移。只 clamp 到 0..1 —— 负值视为「不静止」，
+		# 与 Cell Lab 的「负信号 = 反向」不同，静止没有反向语义。
+		var rest: float = clampf(outputs[start + 5], 0.0, 1.0)
+		var speed: float = forward * max_speed * dt * (1.0 - rest)
 		var movement: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
 		prev_x[cell_index] = pos_x[cell_index]
 		prev_y[cell_index] = pos_y[cell_index]
@@ -378,7 +385,12 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 		var steer: float = thrust[cell_index * 2 + 1] if use_thrust else intents[start + 1]
 		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * dt, TAU)
 		orientations[cell_index] = orientation
-		var speed: float = forward * max_speed * dt
+		# v0.63.0：输出[5]（静止）抑制位移。原生路径的 intents 由 `copy_outputs_to_intents`
+		# 写入，位移仍在这里执行 —— 两条路径必须同式，否则 NativeParityProbe 会分叉。
+		var rest: float = 0.0
+		if start + 5 < intents.size():
+			rest = clampf(intents[start + 5], 0.0, 1.0)
+		var speed: float = forward * max_speed * dt * (1.0 - rest)
 		var movement: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
 		prev_x[cell_index] = pos_x[cell_index]
 		prev_y[cell_index] = pos_y[cell_index]

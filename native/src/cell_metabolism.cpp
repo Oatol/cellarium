@@ -13,6 +13,8 @@ namespace {
 constexpr int RESPIRATION_ANAEROBIC = 0;
 constexpr int RESPIRATION_AEROBIC = 1;
 constexpr int RESPIRATION_FACULTATIVE = 2;
+// CellNeural::OUTPUT_COUNT 的本地副本（理由同上：不为了一个常量 include 神经头文件）。
+constexpr int BEHAVIOR_OUTPUT_COUNT = 6;
 constexpr double OXYGEN_TOXICITY_THRESHOLD = 0.08;
 constexpr double ANAEROBIC_EFFICIENCY = 1.0;
 constexpr double AEROBIC_EFFICIENCY = 3.0;
@@ -133,7 +135,15 @@ Dictionary CellMetabolism::compute_environment_batch(
 				facultative_aerobic_efficiency);
 		const double priority = (org_id >= 0 && org_id < priority_values.size())
 				? static_cast<double>(priority_values[org_id]) : 0.5;
-		const double feeding_factor = 0.25 + 1.5 * priority;
+		// v0.63.0：输出[3]（吞噬）调制摄食速率。负值不惩罚（不吞噬 ≠ 拒绝进食），
+		// 正值最高翻倍：`(1 + 1.0 × intent)` ∈ [1, 2]。
+		double feeding_boost = 1.0;
+		const int feeding_intent_index = cell_index * BEHAVIOR_OUTPUT_COUNT + 3;
+		if (feeding_intent_index >= 0 && feeding_intent_index < intents.size()) {
+			const double intent = static_cast<double>(intents[feeding_intent_index]);
+			if (intent > 0.0) feeding_boost += intent > 1.0 ? 1.0 : intent;
+		}
+		const double feeding_factor = (0.25 + 1.5 * priority) * feeding_boost;
 		const double light_factor = 1.75 - 1.5 * priority;
 
 		const int cell_type = static_cast<int>(types[cell_index]);

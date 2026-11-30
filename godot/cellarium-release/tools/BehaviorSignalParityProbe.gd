@@ -70,7 +70,7 @@ func _reference_signal(alive: PackedByteArray, intents: PackedFloat32Array,
 	for cell_index in range(alive.size()):
 		if alive[cell_index] == 0:
 			continue
-		var amount: float = maxf(0.0, float(intents[cell_index * OUTPUT_COUNT + 3])) * dt
+		var amount: float = maxf(0.0, float(intents[cell_index * OUTPUT_COUNT + 4])) * dt
 		if amount > 0.0:
 			indices.append(cell_index)
 			amounts.append(amount)

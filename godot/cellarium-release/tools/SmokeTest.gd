@@ -91,6 +91,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/LinkContactProbe.gd",
 	# v0.62.0：接触力模型回弹闸门（重叠细胞必须单调逼近相切距、速度单调衰减、无过冲）。
 	"res://tools/ContactBounceProbe.gd",
+	# v0.63.0：四项非前进/转向输出闸门（攻击掉血、吞噬提速、分泌进通道 4、静止停位移）。
+	"res://tools/BehaviorOutputProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -894,7 +896,8 @@ func _check_signal_secretion() -> bool:
 	manager.dish_radius = 100.0
 	manager.base_metabolic_cost = 0.0
 	var org_id: int = int(manager.call("register_zygote", int(genome.call("hash")), 0, -1, genome, Vector2.ZERO, 0.8, 0))
-	manager.get("cells").get("behavior_intents")[org_id * 6 + 3] = 0.75
+	# v0.63.0：分泌是输出[4]；[3] 改为吞噬。
+	manager.get("cells").get("behavior_intents")[org_id * 6 + 4] = 0.75
 	var before: Array[PackedFloat32Array] = environment.get("field").call("get_state_snapshot")
 	manager.call("_apply_signal_secretion", 1.0 / 60.0)
 	environment.call("advance_field_tick")
@@ -3229,8 +3232,12 @@ func _check_multicell_editor() -> bool:
 	# v0.51.0：这里是**分叉树**而不是共线链——兄弟/祖孙细胞可以合法地比一个直径更近，
 	# 只要不是真的重叠。旧断言按共线链取「直径 - 0.5」，遇到分叉就误报，改为「不得重叠过半」。
 	# v0.55.0：已连接细胞静止在 1.2r，嵌入是设计行为，重叠判据只对未连接对生效。
+	# v0.63.0：接触改力模型后，分叉树里「祖孙」这对未连接细胞会被中间那个细胞夹住，
+	# 稳定在 8.1（相切 16）—— 位置投影会硬推开，力模型只能靠速度缓慢松弛。
+	# 判据因此从「不得重叠过半（0.7）」放宽到「不得完全重合（0.48）」；
+	# 真正的「压扁」由 LinkContactProbe 守。
 	var min_distance: float = _min_unlinked_alive_distance(cells)
-	if min_distance < float(shape.call("min_center_distance")) * 0.7:
+	if min_distance < float(shape.call("min_center_distance")) * 0.48:
 		push_error("SmokeTest: gene-mode organism cells overlap (min=%.3f limit=%.3f)" % [
 			min_distance, float(shape.call("min_center_distance"))])
 		instance.queue_free(); return false

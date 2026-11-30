@@ -4,6 +4,59 @@
 
 ---
 
+## v0.63.0 — 四项行为输出接线 + 输出语义错位修正 + 能量比归一化（2026-11-30）
+
+**类型**：玩法机制接线。改 `CellBehavior` / `OrganismManager` / 原生 `cell_neural.cpp` 与
+`cell_metabolism.cpp`，**改 state hash**，`SCHEMA_VERSION` 保持 10，`GNP1` 不动。
+
+### 发现：输出索引与文档错位
+
+技术文档定义 6 个输出为「前进、转向、攻击、吞噬、分泌、静止」，
+但代码里 `_apply_signal_secretion` 与原生 `collect_signal_sources` 都读**输出[3]**，
+即把「吞噬」当成「分泌」在用，真正的分泌槽 [4] 从未被消费。
+
+本版按文档语义修正：`[3] = 吞噬`、`[4] = 分泌`。
+
+### 改动
+
+1. **分泌 3 → 4**：原生 `collect_signal_sources` 与 `_apply_signal_secretion` 同步改，
+   `BehaviorSignalParityProbe` 与 `SmokeTest` 的断言跟着改。
+2. **吞噬（[3]）调制摄食**：`feeding_factor *= (1 + min(max(0, intent), 1))`，
+   即拉满时摄食速率翻倍。原生 `compute_environment_batch` 内部直接用已传入的 `intents`，
+   不改签名；GDScript 回退同式。
+3. **静止（[5]）抑制位移**：`speed *= (1 − clamp(intent, 0, 1))`。
+   **两条路径都要改** —— `apply_outputs_flat_range`（GDScript 回退）与
+   `apply_cached_intents`（原生路径的位移执行处），否则 parity 分叉。
+4. **能量比归一化**：新增 `CellBehavior.ENERGY_INPUT_REFERENCE = 0.05`，
+   替换原来除以 `1.0`（实际能量只有 0.015–0.05，归一化后恒在 0.035 附近、std 0.007，
+   等于又一个常数输入）。
+
+### 效果（`BehaviorOutputProbe` 5/0）
+
+| 输出 | 断言 | 实测 |
+| --- | --- | --- |
+| [2] 攻击 | 猎物掉能量 | 0.8000 → 0.5500 |
+| [3] 吞噬 | 摄食速率提升 > 20% | 0.0099 → 0.0197（**2×**） |
+| [4] 分泌 | 通道 4 上升、通道 0 不变 | 两者都成立 |
+| [5] 静止 | 位移归零 | dx = 0.000000 |
+
+### 闸门
+
+- 新增 `tools/BehaviorOutputProbe.gd`（5 项），已登记 manifest。
+- `NativeParityProbe OK`、`PhysicsStepParityProbe 2501/0`、`BehaviorSignalParityProbe 4844/0`、
+  `SmokeTest SCRIPTS=110 FAILURES=0`、`LinkContactProbe 4/0`、`ContactBounceProbe 8/0`、
+  `DivisionKickProbe 0`、`SplitBandProbe 4/0`、`PreviewExtentProbe 20/0`、
+  `CellSlotReuseProbe 32/0`、`BehaviorInputProbe 7/0`。
+
+### 顺带修正的两处测试
+
+- `SmokeTest` 的「演示个体只跑 12 帧」补了 30 帧稳定期（力模型收敛慢于位置投影），
+  并把「未连接对必须相切」放宽到「不得小于静息距」。
+- 「基因模式个体不得重叠过半（0.7）」放宽到 `0.48` —— 分叉树里「祖孙」那对未连接细胞
+  会被中间细胞夹住，稳定在 8.1（相切 16）；真正的压扁由 `LinkContactProbe` 守。
+
+---
+
 ## v0.62.0 — 接触改用 Cell Lab 式力模型（被压回弹 / 组织蠕动）（2026-11-30）
 
 **类型**：物理架构变更。新增原生 `CellSpatial.accumulate_contact_forces()`，
