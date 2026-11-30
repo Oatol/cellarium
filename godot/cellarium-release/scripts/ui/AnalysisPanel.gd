@@ -238,6 +238,7 @@ func _describe_reset(detail: Variant) -> String:
 	var d: Dictionary = detail
 	var pos_value: Vector2 = d.get("pos", Vector2.ZERO)
 	var vel_value: Vector2 = d.get("vel", Vector2.ZERO)
-	return "cell #%d pos(%.3f, %.3f) vel(%.4f, %.4f) scale %.3f len² %.3e" % [
-		int(d.get("cell", -1)), pos_value.x, pos_value.y, vel_value.x, vel_value.y,
-		float(d.get("scale", 1.0)), float(d.get("length_squared", 0.0))]
+	# v0.77.0：不能用 `%` 格式化 —— `%.3e` 在 GDScript 的 `%` 里不支持，
+	# 整个格式化会静默失败并原样返回格式串（截图里显示的就是 `pos(%.3f, %.3f)`）。
+	# 改用 str() 拼接：它会把 NaN 打成 "nan"、inf 打成 "inf"，正是我们要看的。
+	return "cell #" + str(int(d.get("cell", -1))) 		+ " pos(" + str(pos_value.x) + ", " + str(pos_value.y) + ")" 		+ " vel(" + str(vel_value.x) + ", " + str(vel_value.y) + ")" 		+ " scale " + str(float(d.get("scale", 1.0))) 		+ " len² " + str(float(d.get("length_squared", 0.0)))
