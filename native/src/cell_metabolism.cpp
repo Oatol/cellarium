@@ -161,6 +161,9 @@ Dictionary CellMetabolism::compute_environment_batch(
 					* chemotrophic_intake_rate * feeding_factor * dt;
 		}
 		food_gains.set(cell_index, food_gain);
+		// v0.84.0：光养**不**消耗光照 —— 与 Cell Lab 一致（分析文档 §45：光合分支
+		// 不调用 consume，开销为零）。曾试过自遮蔽，但每 tick 要 8000 次 GDScript
+		// 跨对象调用 + 全通道 duplicate，代价远超收益，已回退。
 		if (food_gain > 0.0
 				&& (cell_type == CELL_TYPE_ZYGOTE || cell_type == CELL_TYPE_NITROCYTE)) {
 			consume_cells.push_back(cell_index);

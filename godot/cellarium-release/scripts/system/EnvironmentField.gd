@@ -315,6 +315,15 @@ func fill_channel(channel_index: int, value: float) -> bool:
 		_upload_active_buffer()
 	return true
 
+## v0.84.0：读取一个完整通道。GPU 后端先回读，避免拿到过期的 CPU 镜像
+## （`set_channel_values` 也是同样处理）。返回空数组表示通道不可用。
+func get_channel_values(channel_index: int) -> PackedFloat32Array:
+	if channel_index < 0 or channel_index >= CHANNEL_COUNT or channels.size() != CHANNEL_COUNT:
+		return PackedFloat32Array()
+	if backend_name == "gpu_compute":
+		_read_gpu_state()
+	return (channels[channel_index] as PackedFloat32Array).duplicate()
+
 ## v0.13.0：写入一个完整通道的空间分布（Macro 式光照快照）。
 ## GPU 后端先回读当前场，避免用过期 CPU 镜像覆盖其他通道；采样缓存随之失效。
 func set_channel_values(channel_index: int, values: PackedFloat32Array) -> bool:
