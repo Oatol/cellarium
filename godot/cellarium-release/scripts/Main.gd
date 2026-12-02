@@ -339,6 +339,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key_event: InputEventKey = event as InputEventKey
 		if key_event.keycode == KEY_ESCAPE:
+			# v0.82.1：细胞编辑面板开着时 Esc 先关它。
+			# 面板一旦被挤到屏幕外（窗口比面板设计尺寸小），标题栏的关闭按钮就点不到，
+			# 必须有一个不依赖鼠标的出口。
+			var editor_panel: Node = get_node_or_null("UI/HUD/CellEditorPanel")
+			if editor_panel != null and (editor_panel as CanvasItem).visible:
+				# 走 HUD 的关闭处理，顶栏开关状态才会同步。
+				var hud: Node = get_node_or_null("UI/HUD")
+				if hud != null and hud.has_method("_on_panel_close"):
+					hud.call("_on_panel_close", "CellEditorPanel")
+				else:
+					(editor_panel as CanvasItem).visible = false
+				_set_status("已关闭细胞编辑")
+				return
 			# Esc 解除诊断锁定（圆环 + 诊断快照），仍经 CommandBus。
 			if command_bus != null:
 				command_bus.call("enqueue", {"type": "CLEAR_SELECTION"})

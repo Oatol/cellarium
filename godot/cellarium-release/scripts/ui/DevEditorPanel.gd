@@ -449,7 +449,15 @@ func _build_left_panel() -> Control:
 	box.add_child(note)
 	box.add_child(_build_neural_section())
 
-	margin.add_child(box)
+	# v0.82.1：左栏/中栏原先没有滚动容器，内容高度会把整个面板撑到超出窗口
+	# （窗口 1080×700 时面板被顶到 y<0，标题栏与关闭按钮直接看不见）。
+	# 照右栏的做法包一层 ScrollContainer：内容在栏内滚动，面板本身跟随窗口。
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
+	margin.add_child(scroll)
 	panel.add_child(margin)
 	return panel
 
@@ -668,7 +676,15 @@ func _build_center_panel() -> Control:
 		_trait_sliders.append(slider)
 		_trait_labels.append(value_label)
 
-	margin.add_child(box)
+	# v0.82.1：左栏/中栏原先没有滚动容器，内容高度会把整个面板撑到超出窗口
+	# （窗口 1080×700 时面板被顶到 y<0，标题栏与关闭按钮直接看不见）。
+	# 照右栏的做法包一层 ScrollContainer：内容在栏内滚动，面板本身跟随窗口。
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(box)
+	margin.add_child(scroll)
 	panel.add_child(margin)
 	return panel
 
