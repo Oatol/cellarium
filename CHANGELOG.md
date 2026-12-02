@@ -4,6 +4,58 @@
 
 ---
 
+## v0.83.0 — traits 8 项接线（E1）（2026-12-02）
+
+**类型**：玩法机制接线。改 `CellBehavior` / `OrganismManager` / `Predation` /
+原生 `cell_metabolism`。**改 state hash**（新增乘数路径），`GNP1` 不动。
+
+### 取值口径：0 = 中性
+
+trait 取值 0..255，折算 `t = trait/255`，乘数一律 **0 时等于 1.0**。
+默认基因组 8 项全 0，所以**接线前后默认行为逐位一致**，不破坏既有基线；
+只有玩家在编辑器里抬高滑块才生效。每项都只朝「变强」方向走，没有负向惩罚 ——
+取舍留给以后的选择压力，而不是塞进 traits。
+
+| # | trait | 作用点 | 效果 |
+| --- | --- | --- | --- |
+| 0 | 速度 | `CellBehavior` 前进速度 | `×(1 + 0.5t)`，实测 0.0300 → 0.0450 |
+| 1 | 感知 | `_field_sample_positions` 前瞻距离 | `×(1 + 0.6t)`，实测 11.2 → 17.9 |
+| 2 | 外壳 | `Predation` 被抽走量 | `×(1 − 0.6t)`，实测 250000 → 100000 |
+| 3 | 攻击 | `Predation` 抽取上限 | `×(1 + 1.0t)`，实测 250000 → 300000 |
+| 4 | 繁殖 | 分裂阈值 | **本版未接**（见下） |
+| 5 | 代谢 | `_compute_base_metabolism_range` | `×(1 − 0.4t)`，实测 1.00e-4 → 0.60e-4 |
+| 6 | 神经 | 转向速率 + 加速响应 | `×(1 + 0.6t)`，实测 0.0100 → 0.0160 |
+| 7 | 耐温 | 原生 `compute_environment_batch` 温度压力 | 容忍度 `×(1 + 1.0t)`，27 K 偏离时成本 0.60e-4 → 0.405e-4 |
+
+### 传递方式
+
+沿用已有的 `org_thrust` 模式：按 **org_id** 索引的 `PackedFloat32Array`，
+由 `_rebuild_trait_multipliers()` 每 tick 重建（个体数远小于细胞数），
+再作为可选参数传进 `apply_cached_intents` / `apply_outputs_flat` / `Predation`。
+空数组时全部按 1.0 处理 —— 这是所有旧调用点（探针、测试）无需改动的关键。
+
+### 耐温为什么在原生里做
+
+温度只在 `compute_environment_batch` 里拿得到（场通道 1）。原生侧新增
+`org_temperature / temp_optimum / temp_span / temperature_cost_scale` 四个可选参数，
+把温度压力折进 `movement_costs`（因此也自然计入「自身耗能」诊断）。
+273 K 基准时 stress = 0，成本与接线前完全一致。
+
+### 繁殖：本版没接上，不假装做了
+
+分裂阈值由**原生分裂选择器**读 `_native_org_mode_thresholds` 决定，
+在 GDScript 的 `_apply_autonomous_lifecycle` 里折乘数是无效的（实测 trait 0 与 255
+的分裂 tick 都是 141，完全一致）。直接把乘数折进原生阈值表会让高 trait 个体
+**完全不分裂**（原因未定位），所以回退，留作下一版：需要改原生选择器本身。
+
+### 闸门
+
+- 新增 `tools/TraitEffectProbe.gd`（8 项）：逐项 A/B 验证 7 个 trait 的效果方向，
+  繁殖项只输出诊断（明确标注 NOT WIRED），不算通过项。
+- `SmokeTest SCRIPTS=122 FAILURES=0`、`NativeParityProbe OK`、`PhysicsStepParityProbe OK`。
+
+---
+
 ## v0.82.1 — 修「细胞编辑面板顶部超出屏幕、关不掉」（2026-12-02）
 
 **类型**：UI 布局 BUG。改 `scenes/ui/DevEditorPanel.tscn` / `DevEditorPanel.gd` / `Main.gd`。

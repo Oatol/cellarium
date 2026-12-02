@@ -278,7 +278,9 @@ static func compute_outputs_flat(
 
 static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Array,
 		dt: float, max_speed: float, first: int, last: int,
-		thrust: PackedFloat32Array = PackedFloat32Array()) -> void:
+		thrust: PackedFloat32Array = PackedFloat32Array(),
+		org_speed: PackedFloat32Array = PackedFloat32Array(),
+		org_neural: PackedFloat32Array = PackedFloat32Array()) -> void:
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
@@ -288,6 +290,11 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
 	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
+	# v0.83.0 / E1：与 apply_cached_intents 同一套 traits 乘数，两条路径必须同式。
+	var org_ids: PackedInt32Array = cells.get("cell_org_id")
+	var use_org_ids: bool = org_ids.size() >= last
+	var use_speed: bool = org_speed.size() > 0
+	var use_neural: bool = org_neural.size() > 0
 	var use_thrust: bool = thrust.size() >= last * 2
 	for cell_index in range(first, last):
 		if alive[cell_index] == 0:
@@ -297,17 +304,26 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 			intents[start + output_index] = outputs[start + output_index]
 		var forward: float = thrust[cell_index * 2] if use_thrust else outputs[start]
 		var steer: float = thrust[cell_index * 2 + 1] if use_thrust else outputs[start + 1]
-		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * dt, TAU)
+		var speed_mult: float = 1.0
+		var neural_mult: float = 1.0
+		if use_org_ids:
+			var org: int = int(org_ids[cell_index])
+			if use_speed and org >= 0 and org < org_speed.size():
+				speed_mult = float(org_speed[org])
+			if use_neural and org >= 0 and org < org_neural.size():
+				neural_mult = float(org_neural[org])
+		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * neural_mult * dt, TAU)
 		orientations[cell_index] = orientation
 		# v0.63.0：输出[5]（静止）抑制位移。只 clamp 到 0..1 —— 负值视为「不静止」，
 		# 与 Cell Lab 的「负信号 = 反向」不同，静止没有反向语义。
 		var rest: float = clampf(outputs[start + 5], 0.0, 1.0)
-		var speed: float = forward * max_speed * dt * (1.0 - rest)
+		var speed: float = forward * max_speed * speed_mult * dt * (1.0 - rest)
 		var target: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
 		# v0.64.0：只改速度，位置由物理步积分（`pos += vel`）。旧写法直接改 pos
 		# 并把 prev 设成 pos，导致速度每 tick 被清零。
-		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * ACCEL_RESPONSE
-		vel_y[cell_index] = float(vel_y[cell_index]) + (target.y - float(vel_y[cell_index])) * ACCEL_RESPONSE
+		var accel: float = clampf(ACCEL_RESPONSE * neural_mult, 0.0, 1.0)
+		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * accel
+		vel_y[cell_index] = float(vel_y[cell_index]) + (target.y - float(vel_y[cell_index])) * accel
 
 ## 与 apply_outputs 等价，但输入是扁平输出数组，避免每个细胞一个临时 PackedFloat32Array。
 static func apply_outputs_flat(
@@ -315,7 +331,9 @@ static func apply_outputs_flat(
 	outputs: PackedFloat32Array,
 	dt: float,
 	max_speed: float = 12.0,
-	thrust: PackedFloat32Array = PackedFloat32Array()
+	thrust: PackedFloat32Array = PackedFloat32Array(),
+	org_speed: PackedFloat32Array = PackedFloat32Array(),
+	org_neural: PackedFloat32Array = PackedFloat32Array()
 ) -> bool:
 	if cells == null or dt < 0.0 or max_speed < 0.0:
 		return false
@@ -323,7 +341,7 @@ static func apply_outputs_flat(
 	if outputs.size() < count * OUTPUT_COUNT:
 		return false
 	if count < PARALLEL_MIN_CELLS:
-		apply_outputs_flat_range(cells, outputs, dt, max_speed, 0, count, thrust)
+		apply_outputs_flat_range(cells, outputs, dt, max_speed, 0, count, thrust, org_speed, org_neural)
 	else:
 		var task_count: int = mini(PARALLEL_MAX_TASKS, maxi(1, OS.get_processor_count()))
 		task_count = mini(task_count, count)
@@ -332,7 +350,8 @@ static func apply_outputs_flat(
 			var first: int = int(float(count * task_index) / float(task_count))
 			var last: int = int(float(count * (task_index + 1)) / float(task_count))
 			task_ids.append(WorkerThreadPool.add_task(
-				apply_outputs_flat_range.bind(cells, outputs, dt, max_speed, first, last, thrust),
+				apply_outputs_flat_range.bind(cells, outputs, dt, max_speed, first, last,
+					thrust, org_speed, org_neural),
 				false, "cellarium move %d" % task_index
 			))
 		for task_id in task_ids:
@@ -380,7 +399,9 @@ static func apply_outputs(cells: RefCounted, outputs: Array[PackedFloat32Array],
 ## LOD 中间 tick：复用已存的 behavior_intents 推进运动，不重算神经（§2.6）。
 ## 输出与 apply_outputs 一致，只是跳过神经推理，保证降频档位下运动连续。
 static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float = 12.0,
-		thrust: PackedFloat32Array = PackedFloat32Array()) -> bool:
+		thrust: PackedFloat32Array = PackedFloat32Array(),
+		org_speed: PackedFloat32Array = PackedFloat32Array(),
+		org_neural: PackedFloat32Array = PackedFloat32Array()) -> bool:
 	if dt < 0.0:
 		return false
 	var alive: PackedByteArray = cells.get("cell_alive")
@@ -392,6 +413,12 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
 	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
+	# v0.83.0 / E1：traits 的「速度」与「神经」按**个体**索引传入（与 thrust 同一模式）。
+	# 空数组 = 全部 1.0，接线前行为逐位不变。
+	var org_ids: PackedInt32Array = cells.get("cell_org_id")
+	var use_org_ids: bool = org_ids.size() >= alive.size()
+	var use_speed: bool = org_speed.size() > 0
+	var use_neural: bool = org_neural.size() > 0
 	var count: int = alive.size()
 	var use_thrust: bool = thrust.size() >= count * 2
 	for cell_index in range(count):
@@ -402,17 +429,27 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 			continue
 		var forward: float = thrust[cell_index * 2] if use_thrust else intents[start]
 		var steer: float = thrust[cell_index * 2 + 1] if use_thrust else intents[start + 1]
-		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * dt, TAU)
+		# v0.83.0 / E1：速度与神经（转向/加速响应）乘数。
+		var speed_mult: float = 1.0
+		var neural_mult: float = 1.0
+		if use_org_ids:
+			var org: int = int(org_ids[cell_index])
+			if use_speed and org >= 0 and org < org_speed.size():
+				speed_mult = float(org_speed[org])
+			if use_neural and org >= 0 and org < org_neural.size():
+				neural_mult = float(org_neural[org])
+		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * neural_mult * dt, TAU)
 		orientations[cell_index] = orientation
 		# v0.63.0：输出[5]（静止）抑制位移。原生路径的 intents 由 `copy_outputs_to_intents`
 		# 写入，位移仍在这里执行 —— 两条路径必须同式，否则 NativeParityProbe 会分叉。
 		var rest: float = 0.0
 		if start + 5 < intents.size():
 			rest = clampf(intents[start + 5], 0.0, 1.0)
-		var speed: float = forward * max_speed * dt * (1.0 - rest)
+		var speed: float = forward * max_speed * speed_mult * dt * (1.0 - rest)
 		var target: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
-		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * ACCEL_RESPONSE
-		vel_y[cell_index] = float(vel_y[cell_index]) + (target.y - float(vel_y[cell_index])) * ACCEL_RESPONSE
+		var accel: float = clampf(ACCEL_RESPONSE * neural_mult, 0.0, 1.0)
+		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * accel
+		vel_y[cell_index] = float(vel_y[cell_index]) + (target.y - float(vel_y[cell_index])) * accel
 	cells.set("cell_orientation", orientations)
 	cells.set("cell_pos_x", pos_x)
 	cells.set("cell_pos_y", pos_y)

@@ -224,6 +224,15 @@ func _rebuild_native_metabolism_cache() -> void:
 			_native_org_mode_thresholds[flat] = clampf(float(mode.get("division_mass", 0.05)), 0.05, CELL_ENERGY_MAX)
 			_native_org_mode_link_limits[flat] = clampi(int(mode.get("link_division_limit", -1)), -1, 16)
 
+## v0.83.0 / E1：「繁殖」trait → 分裂阈值乘数（≤1.0 = 更早分裂）。
+func _reproduction_multiplier(genome: RefCounted) -> float:
+	if genome == null:
+		return 1.0
+	var traits: PackedByteArray = genome.get("traits") as PackedByteArray
+	if traits.size() < 5:
+		return 1.0
+	return 1.0 - TRAIT_REPRODUCTION_GAIN * float(traits[4]) / 255.0
+
 func _native_mode_for_cell(org_id: int, mode_index: int) -> Dictionary:
 	var mode_count: int = int(_native_org_mode_counts[org_id])
 	if mode_count <= 0:
@@ -261,6 +270,26 @@ const CELL_ENERGY_MAX: float = 0.36
 ## 调小会让深重叠更极端。**它不是 NaN 的成因** —— 接触力现在在 s→0 时也有上界，
 ## 所以这个值可以自由调手感，不会引发数值问题。
 const BIRTH_SEPARATION_RATIO: float = 0.2
+## ─────────────── v0.83.0 / E1：traits 8 项全局加成 ───────────────
+## 取值口径：trait 0 = **中性（乘数 1.0）**，255 = 上限。默认基因组 8 项全 0，
+## 因此接线前后默认行为逐位一致，不会破坏既有基线；只有玩家在编辑器里抬高滑块才生效。
+## 每项都是「同一方向变强」，没有负向惩罚 —— 这是「基因投入」而非「取舍」，
+## 取舍留给以后的代谢成本/演化压力去做。
+const TRAIT_SPEED_GAIN: float = 0.50          # 速度：前进速度上限 ×(1 + 0.5t)
+const TRAIT_NEURAL_GAIN: float = 0.60         # 神经：转向速率与加速响应 ×(1 + 0.6t)
+const TRAIT_SENSE_GAIN: float = 0.60          # 感知：前瞻距离 ×(1 + 0.6t)
+const TRAIT_METABOLISM_GAIN: float = 0.40     # 代谢：基础代谢 ×(1 − 0.4t)
+const TRAIT_REPRODUCTION_GAIN: float = 0.30   # 繁殖：分裂阈值 ×(1 − 0.3t)（越低越早分裂）
+const TRAIT_ATTACK_GAIN: float = 1.00         # 攻击：捕食抽取 ×(1 + 1.0t)
+const TRAIT_SHELL_GAIN: float = 0.60          # 外壳：被抽走 ×(1 − 0.6t)
+const TRAIT_TEMPERATURE_GAIN: float = 1.00    # 耐温：温度偏离容忍度 ×(1 + 1.0t)
+## 温度基准与「零耐温时」的偏离尺度（开尔文）。场通道 1 是绝对温度。
+const TEMPERATURE_OPTIMUM: float = 273.0
+const TEMPERATURE_STRESS_SPAN: float = 20.0
+## 温度压力对基础代谢的最大加成（0.6 = 最坏情况下多耗 60%）。
+const TEMPERATURE_STRESS_WEIGHT: float = 0.6
+## 按 org_id 索引的乘数缓存，每 tick 重建一次（个体数远小于细胞数）。
+var _trait_mult: Dictionary = {}
 ## v0.51.0：分裂产物最小质量。Cell Lab 判死段是 `cell.w < 0.072`，而它的分裂阈值 Gene.b 约 0.2，
 ## 即「低于阈值的 0.36 倍就不该存在」。本项目默认阈值 0.05，直接套 0.072 会杀死默认基因组，
 ## 因此按同一比例取相对值，只在**分裂产物**上判定（不做每 tick 全局判死）。
@@ -425,6 +454,8 @@ func advance_physics_tick(dt: float) -> void:
 	var trace_spatial: RefCounted = _get_native_spatial()
 	if trace_spatial != null and trace_spatial.has_method("reset_nan_trace"):
 		trace_spatial.call("reset_nan_trace")
+	# v0.83.0 / E1：traits 乘数表每 tick 重建（按 org_id 索引，成本随个体数而非细胞数）。
+	_rebuild_trait_multipliers()
 	# v0.42 诊断：tick 头部准备（能量流清零 + 物理前场采样 dispatch），只读埋点不进 STAGES / hash。
 	perf_probe.call("begin", "tick_setup")
 	perf_probe.call("begin", "setup_flow")
@@ -526,16 +557,19 @@ func advance_physics_tick(dt: float) -> void:
 			if copied_intents.size() == cell_count * 6:
 				cells.set("behavior_intents", copied_intents)
 				perf_probe.call("begin", "beh_apply")
-				CELL_BEHAVIOR_SCRIPT.call("apply_cached_intents", cells, dt, max_movement_speed, org_thrust)
+				CELL_BEHAVIOR_SCRIPT.call("apply_cached_intents", cells, dt, max_movement_speed, org_thrust,
+					_trait_array("speed"), _trait_array("neural"))
 				perf_probe.call("end", "beh_apply")
 				applied_outputs = true
 		if not applied_outputs:
-			CELL_BEHAVIOR_SCRIPT.call("apply_outputs_flat", cells, _behavior_outputs_flat, dt, max_movement_speed, org_thrust)
+			CELL_BEHAVIOR_SCRIPT.call("apply_outputs_flat", cells, _behavior_outputs_flat, dt, max_movement_speed, org_thrust,
+				_trait_array("speed"), _trait_array("neural"))
 	else:
 		CELL_BEHAVIOR_SCRIPT.call("apply_cached_intents", cells, dt, max_movement_speed,
 			CELL_BEHAVIOR_SCRIPT.call("build_organism_thrust", cells,
 				(organisms.get("org_alive") as PackedByteArray).size(),
-				cells.get("behavior_intents")))
+				cells.get("behavior_intents")),
+			_trait_array("speed"), _trait_array("neural"))
 	perf_probe.call("end", "behavior")
 	perf_probe.call("begin", "physics")
 	# v0.45 诊断：把 physics 段拆到 FFI 边界两侧，区分 GDScript 准备/写回与 C++ 内核。
@@ -782,6 +816,9 @@ func _field_sample_positions() -> Array[Vector2]:
 	var sense_ahead: bool = OS.get_environment("CELLARIUM_SENSE_AHEAD") != "0"
 	var has_orientation: bool = sense_ahead and orientations.size() >= pos_x.size() and pos_x.size() > 0
 	var lookahead: float = cell_radius * SENSE_LOOKAHEAD
+	# v0.83.0 / E1：「感知」trait 放大/缩小前瞻距离（按 org 索引）。
+	var sense_mult: PackedFloat32Array = _trait_array("sense")
+	var org_ids_sense: PackedInt32Array = cells.get("cell_org_id")
 	var limit: float = dish_radius * 0.98
 	var limit_sq: float = limit * limit
 	var cell_total: int = int(cells.call("size"))
@@ -800,8 +837,13 @@ func _field_sample_positions() -> Array[Vector2]:
 			positions.append(Vector2(base_x, base_y))
 			continue
 		var angle: float = orientations[cell_index]
-		var sample_x: float = base_x + cos(angle) * lookahead
-		var sample_y: float = base_y + sin(angle) * lookahead
+		var cell_lookahead: float = lookahead
+		if sense_mult.size() > 0 and org_ids_sense.size() > cell_index:
+			var sense_org: int = int(org_ids_sense[cell_index])
+			if sense_org >= 0 and sense_org < sense_mult.size():
+				cell_lookahead *= float(sense_mult[sense_org])
+		var sample_x: float = base_x + cos(angle) * cell_lookahead
+		var sample_y: float = base_y + sin(angle) * cell_lookahead
 		var dx: float = sample_x - dish_center.x
 		var dy: float = sample_y - dish_center.y
 		if dx * dx + dy * dy > limit_sq:
@@ -820,6 +862,70 @@ func _field_sample_cell_indices() -> Array[int]:
 	return indices
 
 ## v0.17.0：连接传递率真相源。新多模式基因组逐模式配置；旧基因组保持 v0.14–v0.16 行为。
+## v0.83.0 / E1：把 8 项 traits 折算成**按 org_id 索引**的乘数表，每 tick 重建一次。
+## 个体数（几百~几千）远小于细胞数，这个成本可以忽略；数组写回必须整表 `set`，
+## Packed 数组是值类型，从字典取出后原地改不会同步回去。
+func _rebuild_trait_multipliers() -> void:
+	var org_count: int = int((organisms.get("org_alive") as PackedByteArray).size())
+	var speed: PackedFloat32Array = PackedFloat32Array()
+	var neural: PackedFloat32Array = PackedFloat32Array()
+	var sense: PackedFloat32Array = PackedFloat32Array()
+	var metabolism: PackedFloat32Array = PackedFloat32Array()
+	var reproduction: PackedFloat32Array = PackedFloat32Array()
+	var attack: PackedFloat32Array = PackedFloat32Array()
+	var shell: PackedFloat32Array = PackedFloat32Array()
+	var temperature: PackedFloat32Array = PackedFloat32Array()
+	speed.resize(org_count)
+	neural.resize(org_count)
+	sense.resize(org_count)
+	metabolism.resize(org_count)
+	reproduction.resize(org_count)
+	attack.resize(org_count)
+	shell.resize(org_count)
+	temperature.resize(org_count)
+	speed.fill(1.0)
+	neural.fill(1.0)
+	sense.fill(1.0)
+	metabolism.fill(1.0)
+	reproduction.fill(1.0)
+	attack.fill(1.0)
+	shell.fill(1.0)
+	temperature.fill(1.0)
+	for org_id in range(org_count):
+		var genome: RefCounted = genomes.get(org_id, null) as RefCounted
+		if genome == null:
+			continue
+		var traits: PackedByteArray = genome.get("traits") as PackedByteArray
+		if traits.size() < 8:
+			continue
+		var t_speed: float = float(traits[0]) / 255.0
+		var t_sense: float = float(traits[1]) / 255.0
+		var t_shell: float = float(traits[2]) / 255.0
+		var t_attack: float = float(traits[3]) / 255.0
+		var t_repro: float = float(traits[4]) / 255.0
+		var t_metab: float = float(traits[5]) / 255.0
+		var t_neural: float = float(traits[6]) / 255.0
+		var t_temp: float = float(traits[7]) / 255.0
+		speed[org_id] = 1.0 + TRAIT_SPEED_GAIN * t_speed
+		neural[org_id] = 1.0 + TRAIT_NEURAL_GAIN * t_neural
+		sense[org_id] = 1.0 + TRAIT_SENSE_GAIN * t_sense
+		metabolism[org_id] = 1.0 - TRAIT_METABOLISM_GAIN * t_metab
+		reproduction[org_id] = 1.0 - TRAIT_REPRODUCTION_GAIN * t_repro
+		attack[org_id] = 1.0 + TRAIT_ATTACK_GAIN * t_attack
+		shell[org_id] = 1.0 - TRAIT_SHELL_GAIN * t_shell
+		temperature[org_id] = 1.0 + TRAIT_TEMPERATURE_GAIN * t_temp
+	_trait_mult = {
+		"speed": speed, "neural": neural, "sense": sense,
+		"metabolism": metabolism, "reproduction": reproduction,
+		"attack": attack, "shell": shell, "temperature": temperature,
+	}
+
+## 取某个乘数表；未构建时返回空数组（调用方按 1.0 处理）。
+func _trait_array(key: String) -> PackedFloat32Array:
+	if _trait_mult.is_empty():
+		return PackedFloat32Array()
+	return _trait_mult.get(key, PackedFloat32Array()) as PackedFloat32Array
+
 func _build_transfer_rates() -> PackedFloat32Array:
 	var count: int = int(cells.call("size"))
 	var native_metabolism: RefCounted = _native_metabolism_for_hotspots()
@@ -927,11 +1033,15 @@ func _apply_base_metabolism(dt: float) -> void:
 		for range_index in range(range_count):
 			var first: int = int(float(energies.size() * range_index) / float(range_count))
 			var last: int = int(float(energies.size() * (range_index + 1)) / float(range_count))
-			task_ids.append(WorkerThreadPool.add_task(_compute_base_metabolism_range.bind(first, last, dt, energies, alive, deltas), false, "cellarium metabolism %d" % range_index))
+			task_ids.append(WorkerThreadPool.add_task(_compute_base_metabolism_range.bind(
+				first, last, dt, energies, alive, deltas,
+				cells.get("cell_org_id"), _trait_array("metabolism")),
+				false, "cellarium metabolism %d" % range_index))
 		for task_id in task_ids:
 			WorkerThreadPool.wait_for_task_completion(task_id)
 	else:
-		_compute_base_metabolism_range(0, energies.size(), dt, energies, alive, deltas)
+		_compute_base_metabolism_range(0, energies.size(), dt, energies, alive, deltas,
+			cells.get("cell_org_id"), _trait_array("metabolism"))
 	# v0.45：self_cost 是诊断缓冲（不进 state hash），把 _energy_flow_add 的字典查找提到循环外，
 	# 每细胞直写扁平数组，与 v0.44 metab_env 同款改法，逐位等价。
 	var self_cost_values: PackedFloat64Array = _energy_flow.get("self_cost", PackedFloat64Array()) as PackedFloat64Array
@@ -950,10 +1060,21 @@ func _apply_base_metabolism(dt: float) -> void:
 		if alive[cell_index] != 0 and energies[cell_index] <= 0.0:
 			_remove_cell_with_cause(cell_index, int(ORGANISM_STORE_SCRIPT.get_script_constant_map()["DEATH_STARVATION"]))
 
-func _compute_base_metabolism_range(first: int, last: int, dt: float, _energies: PackedFloat32Array, alive: PackedByteArray, deltas: PackedFloat32Array) -> void:
+func _compute_base_metabolism_range(first: int, last: int, dt: float, _energies: PackedFloat32Array, alive: PackedByteArray, deltas: PackedFloat32Array,
+		org_ids: PackedInt32Array = PackedInt32Array(),
+		org_metabolism: PackedFloat32Array = PackedFloat32Array()) -> void:
+	# v0.83.0 / E1：「代谢」trait 按个体降低基础代谢（乘数 ≤ 1.0）。
+	# 空数组时恒为 1.0，接线前逐位一致。
+	var use_org: bool = org_ids.size() >= last and org_metabolism.size() > 0
 	for cell_index in range(first, last):
-		if alive[cell_index] != 0:
-			deltas[cell_index] = -base_metabolic_cost * dt
+		if alive[cell_index] == 0:
+			continue
+		var mult: float = 1.0
+		if use_org:
+			var org: int = int(org_ids[cell_index])
+			if org >= 0 and org < org_metabolism.size():
+				mult = float(org_metabolism[org])
+		deltas[cell_index] = -base_metabolic_cost * mult * dt
 
 func _apply_environment_metabolism(dt: float) -> void:
 	## v0.30.0：场采样已是扁平缓冲 + cell_index 索引，无需每细胞 PackedFloat32Array 快照，
@@ -1016,7 +1137,9 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 			alive, types, org_ids, field_samples, sample_indices,
 			respiration_values, priority_values, cells.get("behavior_intents"),
 			dt, heterotrophic_intake_rate, photosynthetic_intake_rate,
-			chemotrophic_intake_rate, movement_energy_cost, facultative_aerobic_efficiency)
+			chemotrophic_intake_rate, movement_energy_cost, facultative_aerobic_efficiency,
+			_trait_array("temperature"), TEMPERATURE_OPTIMUM, TEMPERATURE_STRESS_SPAN,
+			base_metabolic_cost * TEMPERATURE_STRESS_WEIGHT)
 		var food_gains: PackedFloat64Array = batch["food_gains"]
 		var movement_costs: PackedFloat64Array = batch["movement_costs"]
 		var toxic_flags: PackedByteArray = batch["toxic_flags"]
@@ -1100,6 +1223,15 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 			var intents: PackedFloat32Array = CELL_BEHAVIOR_SCRIPT.call("get_intents", cells, cell_index)
 			var movement: float = absf(float(intents[0]))
 			var movement_cost: float = movement_energy_cost * movement * movement * dt
+			# v0.83.0 / E1：与原生同式的「耐温」附加代谢成本（温度偏离基准越多越贵）。
+			var temp_mult: PackedFloat32Array = _trait_array("temperature")
+			if temp_mult.size() > 0 and has_fields:
+				var temp_org: int = int(org_ids[cell_index])
+				if temp_org >= 0 and temp_org < temp_mult.size():
+					var tolerance: float = float(temp_mult[temp_org])
+					var span: float = TEMPERATURE_STRESS_SPAN * maxf(tolerance, 1e-6)
+					var stress: float = clampf(absf(float(field_samples[field_offset + 1]) - TEMPERATURE_OPTIMUM) / maxf(span, 1e-9), 0.0, 1.0)
+					movement_cost += base_metabolic_cost * TEMPERATURE_STRESS_WEIGHT * stress * dt
 			energies[cell_index] = maxf(0.0, energies[cell_index] - movement_cost)
 			if movement_cost != 0.0:
 				flow_self_cost[cell_index] += movement_cost
@@ -1196,6 +1328,10 @@ func _apply_autonomous_lifecycle() -> void:
 				depth = 0 if cell_index >= mode_depths.size() else int(mode_depths[cell_index])
 				mode_data = GENOME_SCRIPT.call("get_mode", genome, mode_index)
 				threshold = clampf(float(mode_data.get("division_mass", threshold)), 0.05, CELL_ENERGY_MAX)
+				# v0.83.0 / E1：「繁殖」trait 降低分裂阈值（乘数 ≤ 1.0 → 更早分裂）。
+				var repro_mult: PackedFloat32Array = _trait_array("reproduction")
+				if org_id >= 0 and org_id < repro_mult.size():
+					threshold = clampf(threshold * float(repro_mult[org_id]), 0.05, CELL_ENERGY_MAX)
 				# v0.22.0：去掉 mode depth/max_divisions 分裂闸门，对齐 Cell Lab e(double)。
 				# Cell Lab 无「同模式分裂 N 代后锁死」机制；分裂次数由端粒 T 控制（-1 无限），
 				# 本项目 cell_telomere 已承担该角色。depth 字段保留仅为兼容存档/预览莫斯，不再限制分裂。
@@ -1450,7 +1586,8 @@ func _apply_predation(dt: float) -> void:
 	if dt <= 0.0:
 		return
 	var events: Array[Dictionary] = PREDATION_SCRIPT.call("resolve_predation", cells, CELL_PHYSICS_SCRIPT,
-		predation_transfer_efficiency, predation_attack_threshold, predation_reach, predation_max_drain)
+		predation_transfer_efficiency, predation_attack_threshold, predation_reach, predation_max_drain,
+		_trait_array("attack"), _trait_array("shell"))
 	if events.is_empty():
 		return
 	for event in events:

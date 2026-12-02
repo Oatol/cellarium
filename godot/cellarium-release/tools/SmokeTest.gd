@@ -114,6 +114,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/LinkNanGuardProbe.gd",
 	# v0.82.0：形态模板（D2）+ 基因组问题检查/一键修复（D1）。
 	"res://tools/MorphologyProbe.gd",
+	# v0.83.0：traits 8 项必须有可测影响（E1）。
+	"res://tools/TraitEffectProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",

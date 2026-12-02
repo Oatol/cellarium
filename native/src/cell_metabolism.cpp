@@ -106,7 +106,9 @@ Dictionary CellMetabolism::compute_environment_batch(
 		const PackedFloat32Array &priority_values, const PackedFloat32Array &intents,
 		double dt, double heterotrophic_intake_rate, double photosynthetic_intake_rate,
 		double chemotrophic_intake_rate, double movement_energy_cost,
-		double facultative_aerobic_efficiency) {
+		double facultative_aerobic_efficiency,
+		const PackedFloat32Array &org_temperature, double temp_optimum,
+		double temp_span, double temperature_cost_scale) {
 	const int count = alive.size();
 	PackedFloat64Array food_gains;
 	PackedFloat64Array movement_costs;
@@ -167,7 +169,20 @@ Dictionary CellMetabolism::compute_environment_batch(
 		const int intent_offset = cell_index * 6;
 		const double movement = (intent_offset < intents.size())
 				? std::abs(static_cast<double>(intents[intent_offset])) : 0.0;
-		movement_costs.set(cell_index, movement_energy_cost * movement * movement * dt);
+		// v0.83.0 / E1：「耐温」trait 放大温度偏离的容忍度，偏离越大附加代谢成本越高。
+		// 273 K（基准）时 stress = 0，成本与接线前完全一致。
+		double temperature_cost = 0.0;
+		if (org_temperature.size() > 0 && has_fields) {
+			const double tolerance = (org_id >= 0 && org_id < org_temperature.size())
+					? static_cast<double>(org_temperature[org_id]) : 1.0;
+			const double span = temp_span * (tolerance > 0.0 ? tolerance : 1.0);
+			const double temp_c = static_cast<double>(fields_flat[field_offset + 1]);
+			double stress = span > 1e-9 ? std::fabs(temp_c - temp_optimum) / span : 0.0;
+			if (stress > 1.0) stress = 1.0;
+			temperature_cost = temperature_cost_scale * stress * dt;
+		}
+		movement_costs.set(cell_index,
+				movement_energy_cost * movement * movement * dt + temperature_cost);
 		if (resp.toxic) toxic_flags.set(cell_index, 1);
 	}
 
@@ -489,8 +504,10 @@ void CellMetabolism::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("compute_environment_batch", "alive", "types", "org_ids",
 			"fields_flat", "sample_indices", "respiration_values", "priority_values", "intents",
 			"dt", "heterotrophic_intake_rate", "photosynthetic_intake_rate",
-			"chemotrophic_intake_rate", "movement_energy_cost", "facultative_aerobic_efficiency"),
-			&CellMetabolism::compute_environment_batch);
+			"chemotrophic_intake_rate", "movement_energy_cost", "facultative_aerobic_efficiency",
+			"org_temperature", "temp_optimum", "temp_span", "temperature_cost_scale"),
+			&CellMetabolism::compute_environment_batch,
+			DEFVAL(PackedFloat32Array()), DEFVAL(273.0), DEFVAL(20.0), DEFVAL(0.0));
 	ClassDB::bind_method(D_METHOD("apply_environment_outcome", "energies", "food_gains",
 			"consume_cells", "consume_amounts", "alive", "types", "org_ids",
 			"movement_costs", "toxic_flags", "flow_production", "flow_self_cost",

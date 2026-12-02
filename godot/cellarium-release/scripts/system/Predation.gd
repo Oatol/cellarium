@@ -14,7 +14,9 @@ const DEFAULT_MAX_DRAIN: float = 0.25
 ## drained = 从猎物抽走的能量；gain = 捕食者获得；loss = 损耗（写回环境/detritus）。
 static func resolve_predation(cells: RefCounted, physics: Script, transfer_efficiency: float,
 		attack_threshold: float = DEFAULT_ATTACK_THRESHOLD, reach: float = DEFAULT_REACH,
-		max_drain: float = DEFAULT_MAX_DRAIN) -> Array[Dictionary]:
+		max_drain: float = DEFAULT_MAX_DRAIN,
+		org_attack: PackedFloat32Array = PackedFloat32Array(),
+		org_shell: PackedFloat32Array = PackedFloat32Array()) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 	if cells == null or physics == null or reach <= 0.0 or max_drain <= 0.0:
 		return events
@@ -58,7 +60,18 @@ static func resolve_predation(cells: RefCounted, physics: Script, transfer_effic
 		var prey_energy: float = maxf(0.0, float(energies[prey]))
 		if prey_energy <= 0.0:
 			continue
-		var drained: float = minf(prey_energy, max_drain * clampf(attack, 0.0, 1.0))
+		# v0.83.0 / E1：「攻击」放大捕食者抽取上限，「外壳」按猎物个体削减被抽走的量。
+		# 两者都是乘数（≥1.0 / ≤1.0），空数组时恒为 1.0，接线前逐位一致。
+		var drain_cap: float = max_drain
+		if org_attack.size() > 0:
+			var attack_org: int = int(org_ids[predator])
+			if attack_org >= 0 and attack_org < org_attack.size():
+				drain_cap *= float(org_attack[attack_org])
+		var drained: float = minf(prey_energy, drain_cap * clampf(attack, 0.0, 1.0))
+		if org_shell.size() > 0:
+			var shell_org: int = int(org_ids[prey])
+			if shell_org >= 0 and shell_org < org_shell.size():
+				drained *= float(org_shell[shell_org])
 		if drained <= 0.0:
 			continue
 		var gain: float = drained * efficiency

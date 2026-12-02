@@ -39,7 +39,11 @@ public:
 			double photosynthetic_intake_rate,
 			double chemotrophic_intake_rate,
 			double movement_energy_cost,
-			double facultative_aerobic_efficiency);
+			double facultative_aerobic_efficiency,
+			const PackedFloat32Array &org_temperature = PackedFloat32Array(),
+			double temp_optimum = 273.0,
+			double temp_span = 20.0,
+			double temperature_cost_scale = 0.0);
 
 	// v0.49.0: 副作用段下沉。逐细胞能量/能量流/健康更新 + 账本按类型分组，
 	// 与 GDScript 原循环同序同精度（energies/health 是 float32，中间用 double 再舍入）。
