@@ -4,6 +4,81 @@
 
 ---
 
+## v0.81.0 — 修「细胞不可见」+ 连接求解器不再传播 NaN（2026-12-02）
+
+**类型**：BUG 修复（两个都是 v0.80.0 引入或暴露的）。改原生 `CellRenderCache` /
+`CellSpatial` 与 `CellPhysics` / `OrganismManager` / `AnalysisPanel`。
+**改 state hash**（连接求解多了一条跳过分支，正常路径逐位不变）。
+
+### 1. 细胞不可见、只剩连线
+
+`CellRenderCache.rebuild()` 的 `pos_x/pos_y` 还是 `PackedFloat32Array`，而 v0.80.0 把位置
+升成了 `PackedFloat64Array`。GDScript 调用直接失败 → `rebuild` 返回空字典 →
+`CellShaderLayer` 走 `visible_instance_count = 0` → **细胞全部不画**。
+连线由 `LinkLayer`（纯 GDScript）绘制，所以**只有连线还在**。
+
+headless 不执行渲染，`SmokeTest` 抓不到这个错 —— 只有开窗口才看得见。
+已把签名改成 `PackedFloat64Array`，并新增 `RenderCacheTypeProbe`（8 项）：
+把**真实的细胞数组**直接喂给 `rebuild`，断言返回非空、`count == alive_count`、
+`centers` 与 `radii` 全部有限。
+
+### 2. NaN 仍在：根因在连接求解器的 `0 * inf`
+
+诊断给的关键数据是 `pos(nan, nan) vel(0.0, 0.0)` —— 速度已被 `isfinite` 清零，
+位置却是 NaN；而且**一 tick 同时复位 18 个**，说明是顺着连接传播的。
+
+连接求解器里：
+
+```cpp
+const double distance = std::sqrt(dx*dx + dy*dy);   // dx 极大 → dx² 溢出 → distance = inf
+if (distance <= 0.000001) continue;                  // inf 不满足，继续
+const double inverse = 1.0 / distance;               // 1/inf = 0
+const double nx = dx * inverse;                      // dx * 0 → 0（dx 有限）/ NaN（dx = inf）
+const double correction = error * k * 0.5;           // error = inf → correction = inf
+next_pos_x.set(a, pos_a + nx * correction);          // 0 * inf = NaN
+```
+
+**一个异常坐标会顺着连接把 NaN 灌给所有相连细胞**（每条连接两端各写一次）。
+v0.79.0 的追踪只覆盖 a 侧，b 侧完全没保护，所以 NaN 从 b 落进去、下一 tick 被记成
+「stage 1 积分」，看起来像源头在积分 —— 这是之前几轮一直定位不到的原因。
+
+改法（原生 + GDScript 同步）：
+
+1. `distance` 非有限 → 跳过该对（不再用 `1/inf`）
+2. `correction` 非有限 → 跳过该对
+3. **a / b 两侧一起校验**：要么两边都写，要么都不写（原来只检查 a 侧）
+4. 角速度 `angular` 非有限 → 0（它写进 `cell_orientation`，会污染连接几何与渲染旋转）
+5. 皿壁投影：`effective_radius` 非有限 → 钳回皿半径（原来**连「复位」都会写 NaN**，
+   因为复位距离也乘它）
+
+新增 `LinkNanGuardProbe`（7 项）：造 A—B—C 三细胞链，把 B 的 x 设成 `1e200`
+（double 里有限、平方后溢出成 inf），跑一 tick 后断言**没有任何非有限位置**、
+邻居没被拖走、且追踪记录为 `stage 3`（证明走的是新加的跳过分支，闸门不是空转）。
+
+### 3. 诊断本身也修了：追踪不再永久保留第一次现场
+
+`g_nan_trace` 原来只在探针里重置，游戏里一旦置位就**永久保留第一次的坐标** ——
+诊断里显示的可能是几千 tick 之前的位置。现在 `advance_physics_tick` 每 tick 开头
+`reset_nan_trace()`，`本 tick 位置复位 N 个` 与 `NaN 源头` 指向同一个 tick。
+新增 `stage 3` 文案：`连接约束会写出非有限值（已跳过该对）`。
+
+### 闸门
+
+`SmokeTest SCRIPTS=120 FAILURES=0`、`NativeParityProbe OK`、`PhysicsStepParityProbe OK`、
+新增 `RenderCacheTypeProbe 8/0` 与 `LinkNanGuardProbe 7/0`；
+`ContactBounceProbe 9/0`、`ContactForceBoundProbe 190/0`、`LinkContactProbe 4/0`、
+`SpinRollProbe 3/0`、`NumericHealthProbe 5/0`、`NanTraceProbe 6/0`、
+`SaveCompatProbe 23/0`、`DivisionKickProbe 0`、`SplitBandProbe 4/0`、
+`CellSlotReuseProbe 32/0`、`CollectInputsGridParityProbe OK`。
+
+### 仍未确认
+
+NaN **最初**是在哪一步产生的（现在所有写入点都有 `isfinite` 兜底，不会再落地）。
+如果重跑后 `本 tick 位置复位` 长期是 0，说明传播链已断；若仍 > 0，诊断会给出
+当前 tick 的 stage 与原始坐标。
+
+---
+
 ## v0.80.0 — 位置/速度改 float64 + 接触力有界（2026-12-02）
 
 **类型**：数值架构变更。改原生 `CellSpatial` / `CellNeural` 与全部 GDScript 调用方。

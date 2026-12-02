@@ -203,8 +203,8 @@ Color hsv(double h, double s, double v) {
 
 Dictionary CellRenderCache::rebuild(
 		const PackedByteArray &alive,
-		const PackedFloat32Array &pos_x,
-		const PackedFloat32Array &pos_y,
+		const PackedFloat64Array &pos_x,
+		const PackedFloat64Array &pos_y,
 		const PackedFloat32Array &radius_scales,
 		const PackedByteArray &cell_type,
 		const PackedInt32Array &cell_org_id,

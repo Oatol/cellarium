@@ -252,5 +252,7 @@ func _describe_nan_trace(trace: Variant) -> String:
 	if not bool(t.get("valid", false)):
 		return "本轮未捕获"
 	var stage: int = int(t.get("stage", 0))
-	var stage_name: String = "积分 x+vx" if stage == 1 else ("连接约束 pos+correction" if stage == 2 else "未知 %d" % stage)
+	var stage_name: String = "积分 x+vx" if stage == 1 else (
+		"连接约束 pos+correction" if stage == 2 else (
+			"连接约束会写出非有限值（已跳过该对）" if stage == 3 else "未知 %d" % stage))
 	return "cell #" + str(int(t.get("cell", -1))) + " · " + stage_name 		+ " · x=" + str(float(t.get("x", 0.0))) + " y=" + str(float(t.get("y", 0.0))) 		+ " vx=" + str(float(t.get("vx", 0.0))) + " vy=" + str(float(t.get("vy", 0.0))) 		+ " corr=" + str(float(t.get("correction", 0.0))) + " rest=" + str(float(t.get("rest", 0.0)))

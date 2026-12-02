@@ -1,7 +1,7 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-12-02，最新版本标签 `v0.80.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-12-02，最新版本标签 `v0.81.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
@@ -54,7 +54,22 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
-**v0.80.0 — 位置/速度改 float64 + 接触力有界（当前版本）**
+**v0.81.0 — 修「细胞不可见」+ 连接求解器不再传播 NaN（当前版本）**
+- **细胞不可见**：`CellRenderCache.rebuild()` 的 `pos_x/pos_y` 还是 float32，而位置已升
+  float64 → 调用失败 → 返回空 → `visible_instance_count = 0` → 细胞不画；
+  连线走 `LinkLayer`（纯 GDScript）所以还在。headless 不跑渲染，只有开窗口能看见。
+  已改签名 + 新增 `RenderCacheTypeProbe 8/0`（把真数组喂给 `rebuild`）。
+- **NaN 根因**：连接求解器 `nx = dx * inverse`，`distance` 溢出成 inf 时 `inverse = 0`、
+  `correction = inf` → `0 * inf = NaN`，顺连接灌给所有邻居（一 tick 18 个）。
+  v0.79 追踪只覆盖 a 侧，b 侧没保护 → NaN 从 b 落进去、下一 tick 记成「stage 1 积分」，
+  所以前几轮一直定位错。
+- 改法：`distance` / `correction` 非有限就跳过；**a/b 两侧一起校验**；角速度非有限清零；
+  皿壁投影的 `effective_radius` 非有限时钳回皿半径（原来连「复位」也会写 NaN）。
+- 诊断：`reset_nan_trace()` 改为每 tick 重置（原来永久保留第一次现场）；新增 `stage 3`。
+- 闸门：新增 `LinkNanGuardProbe 7/0`（`1e200` 坐标不得污染邻居，且必须记录 stage 3）；
+  `SmokeTest 120/0`、`NativeParityProbe OK`、`PhysicsStepParityProbe OK`。
+
+**v0.80.0 — 位置/速度改 float64 + 接触力有界**
 - **七个数组升 float64**：`cell_pos_x/y`、`cell_prev_x/y`、`cell_vel_x/y`、`cell_spin`。
   原生 6 个函数的签名同步；热循环 `const float*` → `const double*`，写回去掉 float 截断。
   `float32` 的 `length_squared` 在 1e19 溢出，`double` 到 1e308 —— 这就是 Cell Lab 不炸的原因。

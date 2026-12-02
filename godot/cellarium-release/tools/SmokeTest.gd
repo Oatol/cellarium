@@ -108,6 +108,10 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/ContactForceBoundProbe.gd",
 	# v0.80.0：旧存档兼容闸门（schema ≤10 的 float32 位置/速度必须能升位恢复）。
 	"res://tools/SaveCompatProbe.gd",
+	# v0.81.0：渲染缓存类型闸门（原生 rebuild 必须接受 float64 位置，否则细胞不画）。
+	"res://tools/RenderCacheTypeProbe.gd",
+	# v0.81.0：连接不得传播 NaN（异常坐标必须被跳过，不能灌给邻居）。
+	"res://tools/LinkNanGuardProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",

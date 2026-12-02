@@ -417,6 +417,11 @@ func _energy_flow_value(key: String, cell_index: int) -> float:
 func advance_physics_tick(dt: float) -> void:
 	_sim_tick += 1
 	perf_probe.call("begin_tick")
+	# v0.81.0：每 tick 清一次 NaN 追踪。原来只在探针里清，游戏里 `g_nan_trace` 一旦被置位
+	# 就**永久保留第一次的现场**，诊断里显示的可能是几千 tick 之前的位置 —— 会把人带偏。
+	var trace_spatial: RefCounted = _get_native_spatial()
+	if trace_spatial != null and trace_spatial.has_method("reset_nan_trace"):
+		trace_spatial.call("reset_nan_trace")
 	# v0.42 诊断：tick 头部准备（能量流清零 + 物理前场采样 dispatch），只读埋点不进 STAGES / hash。
 	perf_probe.call("begin", "tick_setup")
 	perf_probe.call("begin", "setup_flow")

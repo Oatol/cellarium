@@ -796,6 +796,9 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat64Array &pos_x,
 		for (int i = 0; i < count; ++i) {
 			if (alive[i] == 0) continue;
 			double angular = static_cast<double>(spin[i]) + static_cast<double>(spin_impulse[i]);
+			// v0.81.0：角速度也必须挡住非有限值 —— 它会被写进 `cell_orientation`，
+			// 而朝向进入 `arm_a/arm_b` 的 cos/sin，NaN 会污染连接几何与渲染旋转。
+			if (!std::isfinite(angular)) angular = 0.0;
 			angular *= damping_spin;
 			next_spin.set(i, angular);
 			const bool free_cell = (i < link_counts.size()) ? (link_counts[i] == 0) : true;
@@ -872,6 +875,21 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat64Array &pos_x,
 			const double dx = static_cast<double>(next_pos_x[b]) - static_cast<double>(next_pos_x[a]);
 			const double dy = static_cast<double>(next_pos_y[b]) - static_cast<double>(next_pos_y[a]);
 			const double distance = std::sqrt(dx * dx + dy * dy);
+			// v0.81.0：连接求解器原先没有任何非有限保护。`distance` 一旦溢出成 inf，
+			// `inverse = 1/inf = 0`、`nx = dx * 0`，而 `correction = inf * k * 0.5 = inf`，
+			// 于是 `pos + nx*correction = 0 * inf = NaN` —— 一个异常坐标会顺着连接
+			// 把 NaN 灌给所有相连细胞（实测一 tick 18 个同时复位）。这里直接跳过该对。
+			if (!std::isfinite(distance)) {
+				if (!g_nan_trace.valid) {
+					g_nan_trace.valid = true;
+					g_nan_trace.cell = a;
+					g_nan_trace.stage = 3;
+					g_nan_trace.x = static_cast<double>(next_pos_x[a]);
+					g_nan_trace.y = static_cast<double>(next_pos_y[a]);
+					g_nan_trace.extra = distance;
+				}
+				continue;
+			}
 			if (distance <= 0.000001) continue;
 			const double rest = (arm_a + arm_b) > 0.000001 ? (arm_a + arm_b) : 0.000001;
 			const double error = distance - rest;
@@ -889,21 +907,33 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat64Array &pos_x,
 			const double nx = dx * inverse;
 			const double ny = dy * inverse;
 			const double correction = error * k * 0.5;
+			// v0.81.0：修正量本身非有限时跳过（`k` 来自 `hard`，`hard` 含 error²，
+			// error 极大时可能溢出）。宁可这一 tick 不约束，也绝不写非有限位置。
+			if (!std::isfinite(correction)) continue;
 			const double new_ax = static_cast<double>(next_pos_x[a]) + nx * correction;
 			const double new_ay = static_cast<double>(next_pos_y[a]) + ny * correction;
-			if (!g_nan_trace.valid && (!std::isfinite(new_ax) || !std::isfinite(new_ay))) {
-				g_nan_trace.valid = true;
-				g_nan_trace.cell = a;
-				g_nan_trace.stage = 2;
-				g_nan_trace.x = static_cast<double>(next_pos_x[a]);
-				g_nan_trace.y = static_cast<double>(next_pos_y[a]);
-				g_nan_trace.correction = correction;
-				g_nan_trace.extra = rest;
+			const double new_bx = static_cast<double>(next_pos_x[b]) - nx * correction;
+			const double new_by = static_cast<double>(next_pos_y[b]) - ny * correction;
+			// v0.81.0：**整对一起校验**。原来只检查 a 侧，b 侧（`pos_b - n·corr`）
+			// 完全没保护 —— 而 NaN 一旦落到 b 上，下一 tick 就会从积分处被记为 stage 1，
+			// 看起来像「源头在积分」。要么两边都写，要么都不写。
+			if (!std::isfinite(new_ax) || !std::isfinite(new_ay)
+					|| !std::isfinite(new_bx) || !std::isfinite(new_by)) {
+				if (!g_nan_trace.valid) {
+					g_nan_trace.valid = true;
+					g_nan_trace.cell = a;
+					g_nan_trace.stage = 3;   // 3 = 连接约束会写出非有限位置（已跳过）
+					g_nan_trace.x = static_cast<double>(next_pos_x[a]);
+					g_nan_trace.y = static_cast<double>(next_pos_y[a]);
+					g_nan_trace.correction = correction;
+					g_nan_trace.extra = rest;
+				}
+				continue;
 			}
 			next_pos_x.set(a, new_ax);
 			next_pos_y.set(a, new_ay);
-			next_pos_x.set(b, static_cast<double>(next_pos_x[b]) - nx * correction);
-			next_pos_y.set(b, static_cast<double>(next_pos_y[b]) - ny * correction);
+			next_pos_x.set(b, new_bx);
+			next_pos_y.set(b, new_by);
 		}
 	}
 	// 端点相对速度阻尼 + 过拉伸撕裂。v0.59.0：撕裂判据与位置约束一致，都用**中心距**。

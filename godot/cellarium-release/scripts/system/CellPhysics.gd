@@ -100,6 +100,11 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 			continue
 		var scale: float = float(radius_scales[cell_index]) if cell_index < radius_scales.size() else 1.0
 		var effective_radius: float = maxf(1.0, radius - base_radius * (scale - 1.0))
+		# v0.81.0：半径本身非有限（`cell_radius_baseline` / `scale` 变脏）会让
+		# `boundary = center + normal*NaN`，**连下面的「复位」也会写 NaN**（复位距离同样乘它）。
+		# 钳回皿半径，保证这条路只产出有限值。
+		if not is_finite(effective_radius):
+			effective_radius = maxf(1.0, radius)
 		var px_value: float = float(pos_x[cell_index])
 		var py_value: float = float(pos_y[cell_index])
 		var offset: Vector2 = Vector2(px_value, py_value) - center
@@ -535,6 +540,10 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 			if alive[i] == 0 or i >= spins.size():
 				continue
 			var angular: float = (float(spins[i]) + float(spin_impulse[i])) * damping_spin
+			# v0.81.0：角速度会写进 `cell_orientation`，而朝向进入连接几何与渲染旋转 ——
+			# 非有限值必须挡在这里。
+			if not is_finite(angular):
+				angular = 0.0
 			spins[i] = angular
 			var free_cell: bool = (i >= link_counts.size()) or int(link_counts[i]) == 0
 			if free_cell and i < orientations.size():
@@ -843,7 +852,10 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 			var dx: float = pos_x[b] - pos_x[a]
 			var dy: float = pos_y[b] - pos_y[a]
 			var distance: float = sqrt(dx * dx + dy * dy)
-			if distance <= 0.000001:
+			# v0.81.0：非有限保护。`distance` 溢出成 inf 时 `inverse = 1/inf = 0`、
+			# `nx = dx * 0`，而 `correction = inf`，`nx * correction = 0 * inf = NaN` ——
+			# 一个异常坐标会顺着连接把 NaN 灌给所有相连细胞。
+			if not is_finite(distance) or distance <= 0.000001:
 				continue
 			var rest: float = maxf(arm_a + arm_b, 0.000001)
 			var error: float = distance - rest
@@ -854,6 +866,9 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 			var nx: float = dx * inverse
 			var ny: float = dy * inverse
 			var correction: float = error * k * 0.5
+			# v0.81.0：修正量非有限时跳过 —— 宁可这一 tick 不约束，也绝不写非有限位置。
+			if not is_finite(correction):
+				continue
 			pos_x[a] += nx * correction
 			pos_y[a] += ny * correction
 			pos_x[b] -= nx * correction

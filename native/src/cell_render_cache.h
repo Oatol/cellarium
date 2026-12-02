@@ -6,6 +6,7 @@
 #include "godot_cpp/variant/packed_byte_array.hpp"
 #include "godot_cpp/variant/packed_color_array.hpp"
 #include "godot_cpp/variant/packed_float32_array.hpp"
+#include "godot_cpp/variant/packed_float64_array.hpp"
 #include "godot_cpp/variant/packed_int32_array.hpp"
 #include "godot_cpp/variant/packed_vector2_array.hpp"
 
@@ -30,8 +31,8 @@ protected:
 public:
 	Dictionary rebuild(
 			const PackedByteArray &alive,
-			const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y,
+			const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y,
 			const PackedFloat32Array &radius_scales,
 			const PackedByteArray &cell_type,
 			const PackedInt32Array &cell_org_id,
