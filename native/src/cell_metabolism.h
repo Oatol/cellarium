@@ -121,5 +121,6 @@ public:
 			const PackedInt32Array &org_mode_link_limits,
 			int sim_tick,
 			int cooldown,
-			int mature_state);
+			int mature_state,
+			const PackedFloat32Array &org_reproduction = PackedFloat32Array());
 };

@@ -434,7 +434,8 @@ Dictionary CellMetabolism::select_lifecycle_candidates(
 		const PackedInt32Array &org_mode_counts,
 		const PackedFloat32Array &org_mode_thresholds,
 		const PackedInt32Array &org_mode_link_limits,
-		int sim_tick, int cooldown, int mature_state) {
+		int sim_tick, int cooldown, int mature_state,
+		const PackedFloat32Array &org_reproduction) {
 	PackedInt32Array candidates;
 	PackedInt32Array grace;
 	const int count = alive.size();
@@ -472,6 +473,13 @@ Dictionary CellMetabolism::select_lifecycle_candidates(
 		} else if (!gene_mode) {
 			// Non gene-mode genomes keep the legacy autonomous energy threshold
 			// supplied in org_default_threshold by GDScript.
+		}
+		// v0.83.1 / E1：「繁殖」trait 只作用在**分裂阈值**上。
+		// 不能折进 `org_mode_thresholds` —— 那张表同时是半径松弛的参考能量 E_ref，
+		// 改了会连带改半径（实测会让高 trait 个体完全不分裂）。
+		if (org_id >= 0 && org_id < org_reproduction.size()) {
+			threshold *= static_cast<double>(org_reproduction[org_id]);
+			if (threshold < 0.05) threshold = 0.05;
 		}
 		const int telomere = cell_index < cell_telomere.size()
 				? static_cast<int>(cell_telomere[cell_index]) : -1;
@@ -527,6 +535,7 @@ void CellMetabolism::_bind_methods() {
 			"cell_telomere", "cell_link_count", "org_genome_present", "org_gene_mode",
 			"org_has_modes", "org_max_cells", "org_cell_counts", "org_default_threshold",
 			"org_mode_counts", "org_mode_thresholds", "org_mode_link_limits",
-			"sim_tick", "cooldown", "mature_state"),
-			&CellMetabolism::select_lifecycle_candidates);
+			"sim_tick", "cooldown", "mature_state", "org_reproduction"),
+			&CellMetabolism::select_lifecycle_candidates,
+			DEFVAL(PackedFloat32Array()));
 }

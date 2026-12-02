@@ -158,16 +158,50 @@ func _lookahead_distance(ctx: Dictionary) -> float:
 	return here.distance_to(ahead)
 
 func _test_reproduction() -> void:
-	# v0.83.0：**繁殖 trait 本版未接线**。分裂阈值由原生选择器读
-	# `_native_org_mode_thresholds` 决定，在 GDScript 侧折乘数无效；直接改原生表会
-	# 让高 trait 个体完全不分裂（原因未定位）。这里只做诊断输出，不算通过项。
-	var low: Dictionary = _world(4, 0)
-	var high: Dictionary = _world(4, 255)
-	var tick_low: int = _division_tick(low)
-	var tick_high: int = _division_tick(high)
-	print("TRAIT_EFFECT: reproduction NOT WIRED (trait0=%d tick, trait255=%d tick) — 需改原生分裂选择器" % [tick_low, tick_high])
-	_free(low)
-	_free(high)
+	# 直接单元测试原生分裂选择器：同一能量下，繁殖乘数必须改变「是否入选」。
+	# 不走完整分裂流程 —— 那会被「低能量子细胞立即饿死」干扰，测不准。
+	# 能量 0.20 卡在 0.24（trait 0 阈值）与 0.168（trait 255 阈值）之间。
+	var plain: bool = _division_candidate(1.0)
+	var early: bool = _division_candidate(0.7)
+	_check(not plain, "energy 0.20 must NOT be a division candidate at the default threshold 0.24")
+	_check(early, "energy 0.20 must BE a candidate with the reproduction multiplier 0.7 (threshold 0.168)")
+	print("TRAIT_EFFECT: reproduction candidate plain=%s early=%s at energy 0.20" % [str(plain), str(early)])
+
+## 用一份手搓的输入直接调 `select_lifecycle_candidates`，返回该细胞是否被选为分裂候选。
+func _division_candidate(reproduction_mult: float) -> bool:
+	var probe_manager: Node = (load("res://scripts/system/OrganismManager.gd") as Script).new() as Node
+	probe_manager._ready()
+	var native_metabolism: RefCounted = probe_manager.call("_native_metabolism_for_hotspots") as RefCounted
+	probe_manager.free()
+	if native_metabolism == null:
+		return false
+	var mode_thresholds: PackedFloat32Array = PackedFloat32Array()
+	mode_thresholds.resize(40)
+	mode_thresholds.fill(0.0)
+	mode_thresholds[0] = 0.24
+	var selection: Dictionary = native_metabolism.call("select_lifecycle_candidates",
+		PackedByteArray([1]),                 # alive
+		PackedFloat32Array([0.20]),           # energies
+		PackedInt32Array([0]),                # org_ids
+		PackedByteArray([1]),                 # org_alive
+		PackedByteArray([2]),                 # org_state = MATURE
+		PackedByteArray([0]),                 # mode_ids
+		PackedInt32Array([-1]),               # cell_division_tick（-1 = 已过宽限）
+		PackedInt32Array([-1]),               # cell_telomere
+		PackedByteArray([0]),                 # cell_link_count
+		PackedByteArray([1]),                 # org_genome_present
+		PackedByteArray([1]),                 # org_gene_mode
+		PackedByteArray([1]),                 # org_has_modes
+		PackedInt32Array([-1]),               # org_max_cells
+		PackedInt32Array([1]),                # org_cell_counts
+		PackedFloat32Array([0.24]),           # org_default_threshold
+		PackedInt32Array([1]),                # org_mode_counts
+		mode_thresholds,                      # org_mode_thresholds
+		PackedInt32Array([-1]),               # org_mode_link_limits
+		100, 1, 2,                            # sim_tick / cooldown / mature_state
+		PackedFloat32Array([reproduction_mult])) as Dictionary
+	var candidates: PackedInt32Array = selection.get("candidates", PackedInt32Array()) as PackedInt32Array
+	return candidates.size() > 0
 
 ## 能量从 0.10 起每 tick +0.001，返回首次分裂的 tick（-1 = 未分裂）。
 func _division_tick(ctx: Dictionary) -> int:
@@ -181,7 +215,12 @@ func _division_tick(ctx: Dictionary) -> int:
 	manager.set("autonomous_division_cooldown", 1)
 	for tick in range(400):
 		var energy: float = 0.10 + 0.001 * float(tick)
-		cells.set("cell_energy", PackedFloat32Array([energy]))
+		# 必须按**当前细胞数**填能量：写死长度 1 的数组会在分裂出第 2 个细胞后
+		# 把数组截断，子细胞读到 0 能量立刻饿死，看起来像「永远不分裂」。
+		var fill: PackedFloat32Array = cells.get("cell_energy") as PackedFloat32Array
+		for fi in range(fill.size()):
+			fill[fi] = energy
+		cells.set("cell_energy", fill)
 		manager.call("advance_physics_tick", DT)
 		if int(cells.call("alive_count")) > 1:
 			return tick

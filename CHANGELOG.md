@@ -4,6 +4,54 @@
 
 ---
 
+## v0.83.1 — 补上「繁殖」trait（E1 收尾）（2026-12-02）
+
+**类型**：补完 v0.83.0 未接的第 8 项。改原生 `select_lifecycle_candidates`。
+
+### 为什么上一版没接上
+
+分裂阈值由**原生选择器** `CellMetabolism.select_lifecycle_candidates` 决定，它读的是
+`_native_org_mode_thresholds`。第一反应是把乘数折进这张表 —— 结果**高 trait 个体完全不分裂**。
+
+根因：**这张表是双用途的**。`compute_energy_radius_scales` 也拿它当半径松弛的参考能量
+`E_ref`（`target² = clamp(E/E_ref, min², max²)`）。改了阈值等于同时改了半径，
+低阈值把 `E/E_ref` 抬高、半径被推到上限，后续分裂就崩了。
+
+### 正确改法
+
+给 `select_lifecycle_candidates` 加一个**独立**的按个体乘数
+`org_reproduction`（可选参数，空数组 = 全 1.0），在阈值解析完成后单独乘：
+
+```cpp
+if (org_id >= 0 && org_id < org_reproduction.size()) {
+    threshold *= org_reproduction[org_id];
+    if (threshold < 0.05) threshold = 0.05;
+}
+```
+
+阈值表本身一个字节都不动，`E_ref` 与半径行为不受影响。
+
+### 顺带修：闸门探针自己的 BUG
+
+上一版把「繁殖」标成 NOT WIRED 时，探针用的是能量斜坡 + 等分裂。**探针每 tick 用
+长度为 1 的 `PackedFloat32Array` 覆盖 `cell_energy`** —— 分裂出第 2 个细胞后数组被截断，
+子细胞读到 0 能量立刻饿死，`alive_count` 回到 1，看起来就是「永远不分裂」。
+
+真正的闸门改成**直接单元测试原生选择器**：同一能量 0.20 下，
+默认阈值 0.24 不入选、乘数 0.7（阈值 0.168）入选。这样只验接线，不受分裂动力学干扰。
+
+### 闸门
+
+`TraitEffectProbe` 10/0（8 项 traits 全部有可测影响，繁殖项改为选择器单测）。
+`SmokeTest 122/0`、`NativeParityProbe OK`、`PhysicsStepParityProbe OK`。
+
+### 已知遗留（不是本次引入）
+
+低能量分裂时子细胞起始能量很低（阈值 0.168 时子代只有 0.084），**在零产能环境下会被
+饥饿判定立刻清掉**。这是既有行为，与 traits 无关；等做选择压力时一并处理。
+
+---
+
 ## v0.83.0 — traits 8 项接线（E1）（2026-12-02）
 
 **类型**：玩法机制接线。改 `CellBehavior` / `OrganismManager` / `Predation` /

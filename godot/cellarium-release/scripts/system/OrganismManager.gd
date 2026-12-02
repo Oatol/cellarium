@@ -224,15 +224,6 @@ func _rebuild_native_metabolism_cache() -> void:
 			_native_org_mode_thresholds[flat] = clampf(float(mode.get("division_mass", 0.05)), 0.05, CELL_ENERGY_MAX)
 			_native_org_mode_link_limits[flat] = clampi(int(mode.get("link_division_limit", -1)), -1, 16)
 
-## v0.83.0 / E1：「繁殖」trait → 分裂阈值乘数（≤1.0 = 更早分裂）。
-func _reproduction_multiplier(genome: RefCounted) -> float:
-	if genome == null:
-		return 1.0
-	var traits: PackedByteArray = genome.get("traits") as PackedByteArray
-	if traits.size() < 5:
-		return 1.0
-	return 1.0 - TRAIT_REPRODUCTION_GAIN * float(traits[4]) / 255.0
-
 func _native_mode_for_cell(org_id: int, mode_index: int) -> Dictionary:
 	var mode_count: int = int(_native_org_mode_counts[org_id])
 	if mode_count <= 0:
@@ -1284,7 +1275,8 @@ func _apply_autonomous_lifecycle() -> void:
 			_native_org_genome_present, _native_org_gene_mode, _native_org_has_modes,
 			_native_org_max_cells, cell_counts, _native_org_default_threshold,
 			_native_org_mode_counts, _native_org_mode_thresholds, _native_org_mode_link_limits,
-			_sim_tick, autonomous_division_cooldown, mature_state)
+			_sim_tick, autonomous_division_cooldown, mature_state,
+			_trait_array("reproduction"))
 		var grace_indices: PackedInt32Array = selection["grace"]
 		var selected: PackedInt32Array = selection["candidates"]
 		for cell_index in grace_indices:
