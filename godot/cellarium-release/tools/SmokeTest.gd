@@ -112,6 +112,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/RenderCacheTypeProbe.gd",
 	# v0.81.0：连接不得传播 NaN（异常坐标必须被跳过，不能灌给邻居）。
 	"res://tools/LinkNanGuardProbe.gd",
+	# v0.82.0：形态模板（D2）+ 基因组问题检查/一键修复（D1）。
+	"res://tools/MorphologyProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -3230,7 +3232,16 @@ func _check_multicell_editor() -> bool:
 	cells.set("cell_energy", energies)
 	# v0.51.0：cooldown=1 时两代分裂几乎同 tick 发生，4 个细胞同时出生在 0.2r 内，
 	# 需要更多 tick 让软碰撞把它们推开，否则「最小间距」断言会误报重叠。
+	# v0.82.0：`division_mass` 0.05 → 0.24 后，靠自然产能要几百 tick 才能裂第二代。
+	# 本用例验证的是「能量超阈值 → 真分裂 + 黏附连成 4 细胞 / 3 连接」，
+	# 不是能量平衡，所以每 tick 把存活细胞能量补满，让两代分裂在 cooldown 允许的最快节奏发生。
 	for _tick in range(60):
+		var top_up: PackedFloat32Array = cells.get("cell_energy")
+		var alive_now: PackedByteArray = cells.get("cell_alive")
+		for top_index in range(top_up.size()):
+			if alive_now[top_index] != 0:
+				top_up[top_index] = 0.36
+		cells.set("cell_energy", top_up)
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var organisms_snapshot: RefCounted = manager.get("organisms") as RefCounted
@@ -3390,8 +3401,8 @@ func _check_lifecycle_and_injectors() -> bool:
 	if photo_energy_after <= photo_energy_before + 0.00001:
 		push_error("SmokeTest: photocyte did not gain energy from light field (before=%.6f after=%.6f)" % [photo_energy_before, photo_energy_after])
 		instance.queue_free(); return false
-	if float(manager.get("photosynthetic_intake_rate")) < 0.0799:
-		push_error("SmokeTest: photosynthetic intake rate regressed below v0.14.1 value")
+	if float(manager.get("photosynthetic_intake_rate")) < 0.0599:
+		push_error("SmokeTest: photosynthetic intake rate regressed below v0.82.0 value")
 		instance.queue_free(); return false
 
 	# (2) 基础代谢：提高 base_metabolic_cost 后，固定能量细胞在若干 tick 内必须下降。
@@ -3971,8 +3982,8 @@ func _check_v0141_food_and_photosynthesis() -> bool:
 	await process_frame
 	var manager: Node = instance.get_node("Simulation/OrganismManager")
 	var rate: float = float(manager.get("photosynthetic_intake_rate"))
-	if rate < 0.0799 or rate > 0.0801:
-		push_error("SmokeTest: photosynthetic intake rate is not v0.14.1 value (%.4f)" % rate)
+	if rate < 0.0599 or rate > 0.0601:
+		push_error("SmokeTest: photosynthetic intake rate is not v0.82.0 value (%.4f)" % rate)
 		instance.queue_free(); return false
 	instance.queue_free()
 	print("SmokeTest: OK v0.14.1 food decay + photosynthetic rate")
@@ -4503,6 +4514,13 @@ func _check_v0170_runtime_transfer_and_modes() -> bool:
 		push_error("SmokeTest: v0.17.0 mode zygote registration failed")
 		instance.queue_free(); return false
 	for _step in range(30):
+		# v0.82.0：同上 —— 本用例验的是模式分裂链与连接数，不是能量平衡。
+		var top_up: PackedFloat32Array = cells.get("cell_energy")
+		var alive_now: PackedByteArray = cells.get("cell_alive")
+		for top_index in range(top_up.size()):
+			if alive_now[top_index] != 0:
+				top_up[top_index] = 0.36
+		cells.set("cell_energy", top_up)
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 		if int(cells.call("size")) >= base_count + 4:
 			break

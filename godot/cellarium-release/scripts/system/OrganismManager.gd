@@ -291,7 +291,10 @@ const MIN_DAUGHTER_MASS_RATIO: float = 0.36
 @export var heterotrophic_intake_rate: float = 0.05
 ## v0.14.1：原 0.02 产能偏低，光合细胞在默认光强下净收益接近 0；调到 0.08，
 ## 使充分光照时接近异养效率，但逐 tick 仍受光场与 DECAY[3]=0 约束，不改能量守恒。
-@export var photosynthetic_intake_rate: float = 0.08
+## v0.82.0：0.08 → 0.06。配合 `division_mass` 0.05 → 0.24（Cell Lab 的 `w` 上限也是 0.36，
+## 分裂阈值 `Gene.b` 与 `w` 同量纲、接近满值），把 8× 下 0.05 s/代 的爆增压回可观察的节奏。
+## 净增益 = 光照×rate/60 − base_metabolic_cost/60，break-even 光照因此约 0.06。
+@export var photosynthetic_intake_rate: float = 0.06
 @export var chemotrophic_intake_rate: float = 0.02
 @export var predation_transfer_efficiency: float = 0.8
 @export var movement_energy_cost: float = 0.001
@@ -939,6 +942,9 @@ func _apply_base_metabolism(dt: float) -> void:
 			energies[cell_index] = clampf(energies[cell_index] + deltas[cell_index], 0.0, CELL_ENERGY_MAX)
 			if cell_index < self_cost_size:
 				self_cost_values[cell_index] += self_cost_amount
+	# v0.82.0：Packed 数组是值类型，`_energy_flow.get()` 拿到的是副本 ——
+	# 不写回字典的话，基础代谢永远进不了诊断（面板上「自身耗能」恒为 0.000000）。
+	_energy_flow["self_cost"] = self_cost_values
 	cells.set("cell_energy", energies)
 	for cell_index in range(energies.size() - 1, -1, -1):
 		if alive[cell_index] != 0 and energies[cell_index] <= 0.0:

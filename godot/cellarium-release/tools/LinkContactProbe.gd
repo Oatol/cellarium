@@ -74,6 +74,19 @@ func _initialize() -> void:
 	await process_frame
 	var w: Dictionary = _make_world()
 	for i in range(WARMUP_TICKS):
+		# v0.82.0：division_mass 0.05 -> 0.24 后，靠自然产能 240 tick 只长到 32 个细胞、
+		# 16 条连接，达不到「至少 40 条」的样本量。本探针量的是连接对压缩比，
+		# 不是能量平衡，所以每 tick 把存活细胞能量补满，让它按 cooldown 允许的最快节奏分裂。
+		var warm_cells: RefCounted = w["manager"].get("cells") as RefCounted
+		# 只在连接数不足时补能量；够了就停手，让组织在剩余 tick 里自然松弛，
+		# 否则 240 tick 会顶到容量上限（实测 4096 细胞 / 3587 连接，密度过高、判据失真）。
+		if (warm_cells.get("link_cell_a") as PackedInt32Array).size() < 60:
+			var top_up: PackedFloat32Array = warm_cells.get("cell_energy") as PackedFloat32Array
+			var alive_now: PackedByteArray = warm_cells.get("cell_alive") as PackedByteArray
+			for top_index in range(top_up.size()):
+				if alive_now[top_index] != 0:
+					top_up[top_index] = 0.36
+			warm_cells.set("cell_energy", top_up)
 		_full_tick(w, i)
 	var manager: Node = w["manager"]
 	var cells: RefCounted = manager.get("cells") as RefCounted

@@ -31,6 +31,8 @@ const DEFAULT_TRANSFER_RATE: float = 0.12
 ## v0.18.0：取消 per-organism 8 细胞硬上限；-1 表示无限，>=2 才作为显式个体上限。
 const UNLIMITED_CELLS: int = -1
 const UNLIMITED_TELOMERE: int = -1
+## v0.82.0：神经权重模板长度（10 输入 × 4 隐 + 4 隐 × 6 输出），与 CellArray.NEURAL_WEIGHT_COUNT 一致。
+const NEURAL_WEIGHT_TEMPLATE_SIZE: int = 64
 const TELOMERE_OPTIONS: Array[int] = [-1, 5, 10, 20, 40, 80]
 const GLOBAL_CELL_CAPACITY: int = 8000
 
@@ -74,7 +76,7 @@ static func default_mode(index: int = 0) -> Dictionary:
 	base["child1_mode"] = 0
 	base["child2_mode"] = 0
 	base["make_glue"] = true
-	base["division_mass"] = 0.05
+	base["division_mass"] = 0.24
 	base["max_divisions"] = MAX_GENE_DIVISIONS
 	base["link_division_limit"] = -1
 	base["telomere"] = UNLIMITED_TELOMERE
@@ -86,8 +88,202 @@ static func default_mode(index: int = 0) -> Dictionary:
 static func solo_photo_modes() -> Array[Dictionary]:
 	return [default_mode(0)]
 
+## ─────────────────────── 形态模板（v0.82.0 / D2） ───────────────────────
+## 重要前提：**基因模式下 `max_divisions` 不是分裂闸门**（v0.22.0 已对齐 Cell Lab，
+## 分裂次数由端粒控制）。真正决定「长成什么形状」的只有两个东西：
+##   1. `link_division_limit`：细胞连接数 ≥ 该值时停止分裂；
+##   2. `max_cells_per_organism`：个体规模上限。
+## 形状再由 `child2_angle`（[0,1] → 0..360°）决定。
+##
+## 链式形状靠**母子分化**做出来，不能只靠一个模式：单模式下「第一代分裂后两个细胞
+## 各有 1 条连接」都会被允许继续分，结果是二叉团而不是链。所以用一对模式：
+##   grow（连接数 <2 才分，且 `child1_mode` 指向 stop）→ 母细胞变成 stop 停手、
+##   子细胞仍是 grow 继续长 → 一条链。
+static func morphology_kinds() -> Array[String]:
+	return ["chain", "tube", "triangle", "rect", "zigzag"]
+
+static func morphology_label(kind: String) -> String:
+	match kind:
+		"chain":
+			return "链 4"
+		"tube":
+			return "管 6"
+		"triangle":
+			return "三角 3"
+		"rect":
+			return "矩形 4"
+		"zigzag":
+			return "之字 4"
+	return kind
+
+## 模板的个体规模上限（= 目标细胞数）。
+static func morphology_cell_cap(kind: String) -> int:
+	match kind:
+		"chain":
+			return 4
+		"tube":
+			return 6
+		"triangle":
+			return 3
+		"rect":
+			return 4
+		"zigzag":
+			return 4
+	return 0
+
+static func morphology_modes(kind: String) -> Array[Dictionary]:
+	match kind:
+		"chain":
+			return _growth_pair("M_Chain", 0.0)
+		"tube":
+			return _growth_pair("M_Tube", 0.0)
+		"triangle":
+			return _growth_pair("M_Tri", 1.0 / 3.0)
+		"rect":
+			# 分支生长：连接数 <3 就继续分，90° 转折 → 2×2 的团。
+			return [_branch_mode("M_Rect", 0.25)]
+		"zigzag":
+			return _zigzag_modes()
+	return []
+
+## 链式生长：grow(0) + stop(1)。母细胞分裂后切到 stop，子细胞留在 grow。
+static func _growth_pair(name_value: String, turn: float) -> Array[Dictionary]:
+	var grow: Dictionary = normalized_mode({
+		"name": name_value, "cell_type": 4, "child1_type": 4, "child2_type": 4,
+		"child1_mode": 1, "child2_mode": 0,
+		"child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": turn,
+		"make_glue": true, "division_mass": 0.24,
+		"link_division_limit": 2}, 0)
+	var stop: Dictionary = normalized_mode({
+		"name": name_value + "_Stop", "cell_type": 4, "child1_type": 4, "child2_type": 4,
+		"make_glue": true, "division_mass": 0.24,
+		"link_division_limit": 1}, 1)
+	return [grow, stop]
+
+## 分支生长：连接数 <3 就继续分（3 条连接 = 被夹在中间，停手）。
+static func _branch_mode(name_value: String, turn: float) -> Dictionary:
+	return normalized_mode({
+		"name": name_value, "cell_type": 4, "child1_type": 4, "child2_type": 4,
+		"child1_mode": 0, "child2_mode": 0,
+		"child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": turn,
+		"make_glue": true, "division_mass": 0.24,
+		"link_division_limit": 3}, 0)
+
+## 之字：growA(0) / growB(1) / stop(2)，两个生长模式每代交替，转角 ±60°。
+static func _zigzag_modes() -> Array[Dictionary]:
+	var grow_a: Dictionary = normalized_mode({
+		"name": "M_ZigA", "cell_type": 4, "child1_type": 4, "child2_type": 4,
+		"child1_mode": 2, "child2_mode": 1,
+		"child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": 1.0 / 6.0,
+		"make_glue": true, "division_mass": 0.24,
+		"link_division_limit": 2}, 0)
+	var grow_b: Dictionary = normalized_mode({
+		"name": "M_ZigB", "cell_type": 4, "child1_type": 4, "child2_type": 4,
+		"child1_mode": 2, "child2_mode": 0,
+		"child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": 5.0 / 6.0,
+		"make_glue": true, "division_mass": 0.24,
+		"link_division_limit": 2}, 1)
+	var stop: Dictionary = normalized_mode({
+		"name": "M_ZigStop", "cell_type": 4, "child1_type": 4, "child2_type": 4,
+		"make_glue": true, "division_mass": 0.24,
+		"link_division_limit": 1}, 2)
+	return [grow_a, grow_b, stop]
+
+## ─────────────────────── 基因组问题检查（v0.82.0 / D1） ───────────────────────
+## 只报「会让模拟行为与编辑器显示不一致」的问题，不报风格问题。每条都可由 `repair()` 修复。
+static func collect_issues(genome: RefCounted) -> Array[String]:
+	var issues: Array[String] = []
+	if genome == null:
+		issues.append("基因组为空")
+		return issues
+	var flags_value: int = int(genome.get("flags"))
+	var gene_mode: bool = (flags_value & FLAG_GENE_MODE) != 0
+	var mode_list: Array = genome.get("modes") as Array
+	var program: Array = genome.get("dev_program") as Array
+	if gene_mode and mode_list.is_empty():
+		issues.append("基因模式没有模式槽：个体永远不会分裂")
+	if not gene_mode and mode_list.is_empty() and program.is_empty():
+		issues.append("既没有模式槽也没有分化程序：投放后不会分裂")
+	var glue_modes: int = 0
+	for i in range(mode_list.size()):
+		var mode: Dictionary = mode_list[i] as Dictionary
+		var label: String = "M%d" % (i + 1)
+		if bool(mode.get("make_glue", true)):
+			glue_modes += 1
+		var mass: float = float(mode.get("division_mass", 0.24))
+		if mass < 0.05 or mass > 100.0:
+			issues.append("%s 分裂质量 %.3f 越界（应在 0.05–100）" % [label, mass])
+		var ratio: float = float(mode.get("split_ratio", 0.5))
+		if ratio < 0.05 or ratio > 0.95:
+			issues.append("%s 分裂比例 %.3f 越界（应在 0.05–0.95）" % [label, ratio])
+		var max_conn: int = int(mode.get("max_connections", 4))
+		if max_conn < 0 or max_conn > 16:
+			issues.append("%s 连接上限 %d 越界（应在 0–16）" % [label, max_conn])
+		var child1: int = int(mode.get("child1_mode", 0))
+		var child2: int = int(mode.get("child2_mode", 0))
+		if child1 >= mode_list.size() or child2 >= mode_list.size():
+			issues.append("%s 的子代模式越界（%d / %d，只有 %d 个槽）" % [
+				label, child1, child2, mode_list.size()])
+		if int(mode.get("max_divisions", 0)) < 0:
+			issues.append("%s 分裂次数为负" % label)
+	if not mode_list.is_empty() and glue_modes == 0:
+		issues.append("所有模式都关闭了黏附素：分裂出的子代不会连成组织")
+	var weights: PackedFloat32Array = genome.get("neural_weights") as PackedFloat32Array
+	if not weights.is_empty() and weights.size() != NEURAL_WEIGHT_TEMPLATE_SIZE:
+		issues.append("神经权重长度 %d（应为 %d）" % [weights.size(), NEURAL_WEIGHT_TEMPLATE_SIZE])
+	if program.size() > MAX_DEV_INSTRUCTIONS:
+		issues.append("分化程序 %d 条，超过上限 %d" % [program.size(), MAX_DEV_INSTRUCTIONS])
+	if int(genome.get("max_cells_per_organism")) == 0:
+		issues.append("个体规模上限为 0：投放后立即无法分裂")
+	return issues
+
+## 一键修复：按 `normalized_mode` 的同一套钳制重建所有模式，并修整权重/程序/规模上限。
+## 返回实际改动项数（0 = 本来就合法）。
+static func repair(genome: RefCounted) -> int:
+	if genome == null:
+		return 0
+	var fixes: int = 0
+	var mode_list: Array = genome.get("modes") as Array
+	if not mode_list.is_empty():
+		var last_index: int = mode_list.size() - 1
+		var any_glue: bool = false
+		for mode_value in mode_list:
+			if bool((mode_value as Dictionary).get("make_glue", true)):
+				any_glue = true
+		var rebuilt: Array[Dictionary] = []
+		for i in range(mode_list.size()):
+			var mode: Dictionary = normalized_mode(mode_list[i], i)
+			# `normalized_mode` 只钳到 0..MAX_GENOME_MODES-1，越界的子代槽要按实际槽数收紧。
+			mode["child1_mode"] = clampi(int(mode["child1_mode"]), 0, last_index)
+			mode["child2_mode"] = clampi(int(mode["child2_mode"]), 0, last_index)
+			if not any_glue:
+				mode["make_glue"] = true
+			rebuilt.append(mode)
+		# 不能只靠 `set_modes()`：它内部会再跑一次 `normalized_mode`，把刚收紧的
+		# 子代槽重新钳回 0..MAX_GENOME_MODES-1；且 `is_valid()` 失败时会整表回滚。
+		# 这里直接把收紧后的 `Array[Dictionary]` 赋给属性，绕过二次归一。
+		genome.set("modes", rebuilt)
+		fixes += 1
+	var weights: PackedFloat32Array = genome.get("neural_weights") as PackedFloat32Array
+	if not weights.is_empty() and weights.size() != NEURAL_WEIGHT_TEMPLATE_SIZE:
+		genome.set("neural_weights", PackedFloat32Array())
+		fixes += 1
+	var program: Array = genome.get("dev_program") as Array
+	if program.size() > MAX_DEV_INSTRUCTIONS:
+		genome.set("dev_program", program.slice(0, MAX_DEV_INSTRUCTIONS))
+		fixes += 1
+	if int(genome.get("max_cells_per_organism")) == 0:
+		genome.set("max_cells_per_organism", UNLIMITED_CELLS)
+		fixes += 1
+	genome.set("telomere", normalize_telomere(genome.get("telomere")))
+	return fixes
+
 ## v0.18.0：端粒只允许 Cell Lab Gene.B[6] 的离散档；非法值取最近的有限档。
 static func normalize_telomere(value: Variant) -> int:
+	# v0.82.0：`null` 会让 `int()` 抛 "Nonexistent 'int' constructor" ——
+	# 新建/外部构造的 Genome 可能没有该字段，按「无限端粒」处理。
+	if value == null:
+		return UNLIMITED_TELOMERE
 	var raw: int = int(value)
 	if raw == UNLIMITED_TELOMERE:
 		return UNLIMITED_TELOMERE
@@ -107,14 +303,14 @@ static func normalize_telomere(value: Variant) -> int:
 static func demo_modes() -> Array[Dictionary]:
 	return [
 		normalized_mode({"name": "M1_Pg", "cell_type": 0, "child1_type": 2, "child2_type": 4,
-			"child1_mode": 1, "child2_mode": 2, "child1_angle": 0.0, "child2_angle": 0.25,
-			"division_mass": 0.05, "max_divisions": 1}, 0),
+			"child1_mode": 1, "child2_mode": 2, "child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": 0.25,
+			"division_mass": 0.24, "max_divisions": 1}, 0),
 		normalized_mode({"name": "M2_Mv", "cell_type": 2, "child1_type": 2, "child2_type": 5,
-			"child1_mode": 3, "child2_mode": 4, "child1_angle": 0.0, "child2_angle": 0.5,
-			"division_mass": 0.05, "max_divisions": 1}, 1),
+			"child1_mode": 3, "child2_mode": 4, "child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": 0.5,
+			"division_mass": 0.24, "max_divisions": 1}, 1),
 		normalized_mode({"name": "M3_En", "cell_type": 4, "child1_type": 4, "child2_type": 4,
-			"child1_mode": 2, "child2_mode": 2, "child1_angle": 0.0, "child2_angle": 0.75,
-			"division_mass": 0.05, "max_divisions": 1}, 2),
+			"child1_mode": 2, "child2_mode": 2, "child1_angle": 0.0, "split_angle": 0.0, "split_angle2": 0.0, "child2_angle": 0.75,
+			"division_mass": 0.24, "max_divisions": 1}, 2),
 		normalized_mode({"name": "M4_Mv", "cell_type": 2, "max_divisions": 0}, 3),
 		normalized_mode({"name": "M5_Info", "cell_type": 5, "max_divisions": 0}, 4),
 	]
@@ -152,7 +348,7 @@ static func normalized_mode(value: Variant, index: int = 0) -> Dictionary:
 	result["color_r"] = clampf(float(source.get("color_r", 0.36)), 0.0, 1.0)
 	result["color_g"] = clampf(float(source.get("color_g", 0.88)), 0.0, 1.0)
 	result["color_b"] = clampf(float(source.get("color_b", 0.75)), 0.0, 1.0)
-	result["division_mass"] = clampf(float(source.get("division_mass", 0.05)), 0.05, 100.0)
+	result["division_mass"] = clampf(float(source.get("division_mass", 0.24)), 0.05, 100.0)
 	result["invert_split_mass"] = bool(source.get("invert_split_mass", false))
 	result["split_ratio"] = clampf(float(source.get("split_ratio", 0.5)), 0.05, 0.95)
 	result["max_divisions"] = clampi(int(source.get("max_divisions", 1)), 0, MAX_GENE_DIVISIONS)

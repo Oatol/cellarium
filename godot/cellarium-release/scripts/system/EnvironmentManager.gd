@@ -27,7 +27,9 @@ const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 @export_range(0, 2, 1) var light_source_mode: int = 1
 @export_range(0.2, 2.0, 0.01) var light_range: float = 1.25
 @export_range(0.0, 360.0, 1.0) var light_angle_deg: float = 0.0
-@export_range(0.0, 1.0, 0.01) var light_falloff: float = 0.55
+## v0.82.0：0.55 → 0.70。指数 = 1 + falloff×4，从 3.2 提到 3.8 —— 光照在空间上掉得更快，
+## 阴影区细胞净增益转负、会饿死，光合类型才真正争夺光照。
+@export_range(0.0, 1.0, 0.01) var light_falloff: float = 0.70
 ## Macro 食物池在本项目映射为五通道营养场源项；不使用全局 RNG。
 @export_range(0.0, 4.0, 0.001) var food_spawn_amount: float = 0.8
 @export_range(0, 8, 1) var food_lump_radius: int = 2

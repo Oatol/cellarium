@@ -89,6 +89,9 @@ var _gene_slot_labels: Array[Label] = []
 var _macro_draft: Dictionary = {}
 var _macro_controls: Dictionary = {}
 var _genome_preview: Node = null
+## v0.82.0：基因组问题列表 + 一键修复（D1）。
+var _issue_label: Label = null
+var _fix_button: Button = null
 ## 改 Macro 字段后延迟重建预览，避免拖动滑块时每个 value_changed 都跑一遍真实模拟。
 var _preview_sync_timer: Timer = null
 ## v0.17.0：模式槽真相源。_macro_draft 只是当前选中模式的可编辑镜像。
@@ -306,6 +309,85 @@ func _build_ui() -> void:
 	_status_label.text = "左栏基因槽/分化程序 → 中栏参数 → 右栏规格 → 底部时间轴；Apply 后经 CommandBus 落地。"
 	_content.add_child(_status_label)
 
+## v0.82.0 / D1+D2：形态模板 + 基因组问题列表。放在左栏最上方，编辑时随时可见。
+func _build_template_and_check() -> Control:
+	var box: VBoxContainer = VBoxContainer.new()
+	box.add_child(_make_section_title("TEMPLATE · 形态模板（一键生成）"))
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 3
+	for kind_value in GENOME_SCRIPT.call("morphology_kinds") as Array:
+		var kind: String = str(kind_value)
+		var button: Button = Button.new()
+		button.text = str(GENOME_SCRIPT.call("morphology_label", kind))
+		button.tooltip_text = "生成一个 %s 的基因模式表（含个体规模上限）" % button.text
+		button.pressed.connect(_on_template_pressed.bind(kind))
+		grid.add_child(button)
+	box.add_child(grid)
+
+	box.add_child(_make_section_title("CHECK · 基因组问题"))
+	_issue_label = Label.new()
+	_issue_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_issue_label.add_theme_font_size_override("font_size", 10)
+	_issue_label.text = "未发现问题"
+	box.add_child(_issue_label)
+	_fix_button = Button.new()
+	_fix_button.text = "一键修复"
+	_fix_button.disabled = true
+	_fix_button.pressed.connect(_on_fix_pressed)
+	box.add_child(_fix_button)
+	return box
+
+func _on_template_pressed(kind: String) -> void:
+	if draft == null:
+		return
+	var modes: Array = GENOME_SCRIPT.call("morphology_modes", kind) as Array
+	if modes.is_empty():
+		return
+	var constants: Dictionary = (GENOME_SCRIPT as Script).get_script_constant_map()
+	draft.set("flags", int(draft.get("flags")) | int(constants.get("FLAG_GENE_MODE", 2)))
+	draft.call("set_modes", modes)
+	# 细胞数由个体规模上限钉死 —— 基因模式下 max_divisions 不是分裂闸门。
+	draft.set("max_cells_per_organism", int(GENOME_SCRIPT.call("morphology_cell_cap", kind)))
+	var empty_program: Array[Dictionary] = []
+	draft.set("dev_program", empty_program)
+	_selected_instruction = 0
+	_refresh_all()
+	if _status_label != null:
+		_status_label.text = "已套用模板「%s」：%d 个模式槽，个体上限 %d 细胞。" % [
+			str(GENOME_SCRIPT.call("morphology_label", kind)), modes.size(),
+			int(draft.get("max_cells_per_organism"))]
+
+func _on_fix_pressed() -> void:
+	if draft == null:
+		return
+	var fixes: int = int(GENOME_SCRIPT.call("repair", draft))
+	_refresh_all()
+	if _status_label != null:
+		_status_label.text = "一键修复完成：改动 %d 项。" % fixes
+
+func _refresh_issues() -> void:
+	if _issue_label == null:
+		return
+	if draft == null:
+		_issue_label.text = "（未载入基因组）"
+		if _fix_button != null:
+			_fix_button.disabled = true
+		return
+	var issues: Array = GENOME_SCRIPT.call("collect_issues", draft) as Array
+	if issues.is_empty():
+		_issue_label.text = "未发现问题"
+		_issue_label.modulate = Color(0.62, 0.92, 0.66)
+		if _fix_button != null:
+			_fix_button.disabled = true
+		return
+	var lines: Array[String] = []
+	for issue in issues:
+		lines.append("• " + str(issue))
+	_issue_label.text = "\n".join(lines)
+	_issue_label.modulate = Color(1.0, 0.78, 0.42)
+	if _fix_button != null:
+		_fix_button.disabled = false
+
 func _build_left_panel() -> Control:
 	var panel: PanelContainer = PanelContainer.new()
 	panel.custom_minimum_size = Vector2(280, 0)
@@ -315,6 +397,7 @@ func _build_left_panel() -> Control:
 	margin.add_theme_constant_override("margin_right", 8)
 	margin.add_theme_constant_override("margin_bottom", 6)
 	var box: VBoxContainer = VBoxContainer.new()
+	box.add_child(_build_template_and_check())
 	box.add_child(_make_section_title("GENOME PREVIEW · 发育预览"))
 	_genome_preview = (GENOME_PREVIEW_SCENE as PackedScene).instantiate()
 	_genome_preview.name = "GenomePreview"
@@ -1101,6 +1184,7 @@ func get_selected_mode() -> int:
 	return _selected_mode
 
 func _refresh_all() -> void:
+	_refresh_issues()
 	_refresh_tree()
 	_refresh_params()
 	_refresh_traits()
