@@ -3403,7 +3403,7 @@ func _check_lifecycle_and_injectors() -> bool:
 	if photo_energy_after <= photo_energy_before + 0.00001:
 		push_error("SmokeTest: photocyte did not gain energy from light field (before=%.6f after=%.6f)" % [photo_energy_before, photo_energy_after])
 		instance.queue_free(); return false
-	if float(manager.get("photosynthetic_intake_rate")) < 0.0599:
+	if float(manager.get("photosynthetic_intake_rate")) < 0.0799:
 		push_error("SmokeTest: photosynthetic intake rate regressed below v0.82.0 value")
 		instance.queue_free(); return false
 
@@ -3984,7 +3984,7 @@ func _check_v0141_food_and_photosynthesis() -> bool:
 	await process_frame
 	var manager: Node = instance.get_node("Simulation/OrganismManager")
 	var rate: float = float(manager.get("photosynthetic_intake_rate"))
-	if rate < 0.0599 or rate > 0.0601:
+	if rate < 0.0799 or rate > 0.0801:
 		push_error("SmokeTest: photosynthetic intake rate is not v0.82.0 value (%.4f)" % rate)
 		instance.queue_free(); return false
 	instance.queue_free()

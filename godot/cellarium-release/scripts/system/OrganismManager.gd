@@ -286,7 +286,11 @@ var _trait_mult: Dictionary = {}
 ## 因此按同一比例取相对值，只在**分裂产物**上判定（不做每 tick 全局判死）。
 const MIN_DAUGHTER_MASS_RATIO: float = 0.36
 @export var cell_radius: float = CELL_SHAPE_SCRIPT.REST_RADIUS
-@export var base_metabolic_cost: float = 0.006
+## v0.85.0：0.006 → 0.012，配合光合 0.08 → break-even 光照 0.15（原 0.10）。
+## 试过 0.03（break-even 0.30）：空间选择压力非常明确（死亡细胞 100% 在 break-even 以下），
+## 但受光区太小、初始投放点就在 0.15 附近，整个种群 800 tick 内全灭。
+## 0.15 让受光区（距光源约 170 以内）能活、暗区必死，同时亮处生长节奏几乎不变。
+@export var base_metabolic_cost: float = 0.012
 @export var autonomous_division_enabled: bool = true
 @export var autonomous_division_energy: float = 0.16
 ## v0.51.0：Cell Lab `CellWorld.e(double)` 的分裂门没有「每 N tick 一次」的硬间隔，
@@ -314,7 +318,7 @@ const MIN_DAUGHTER_MASS_RATIO: float = 0.36
 ## v0.82.0：0.08 → 0.06。配合 `division_mass` 0.05 → 0.24（Cell Lab 的 `w` 上限也是 0.36，
 ## 分裂阈值 `Gene.b` 与 `w` 同量纲、接近满值），把 8× 下 0.05 s/代 的爆增压回可观察的节奏。
 ## 净增益 = 光照×rate/60 − base_metabolic_cost/60，break-even 光照因此约 0.06。
-@export var photosynthetic_intake_rate: float = 0.06
+@export var photosynthetic_intake_rate: float = 0.08
 @export var chemotrophic_intake_rate: float = 0.02
 @export var predation_transfer_efficiency: float = 0.8
 @export var movement_energy_cost: float = 0.001

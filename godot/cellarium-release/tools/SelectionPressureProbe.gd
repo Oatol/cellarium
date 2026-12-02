@@ -1,15 +1,16 @@
 extends SceneTree
-## v0.84.0 测量：当前默认条件下到底有没有「死亡」与「承载上限」。
+## v0.85.0 测量：空间位置是否真的成为选择压力。
 ##
-## 选择压力 = 有细胞死、有细胞活。先量：种群曲线、出生/死亡计数、能量分布。
-## 不改任何模拟参数，只观察。
+## 判据不是「有细胞死了」，而是**死掉的细胞确实在更暗的地方**：
+## 记录每个槽位最后一次存活时的光照，死亡时归档，最后比较
+## 「存活细胞的光照分布」与「死亡细胞的光照分布」。
 ##
 ## 运行：Godot console.exe --headless --path . --script res://tools/SelectionPressureProbe.gd
 
-const TICKS: int = 3000
-const SAMPLE_EVERY: int = 300
-const STOP_CELLS: int = 1200
-const ZYGOTES: int = 4
+const TICKS: int = 6000
+const SAMPLE_EVERY: int = 25
+const STOP_CELLS: int = 700
+const ZYGOTES: int = 8
 
 func _initialize() -> void:
 	await process_frame
@@ -26,6 +27,7 @@ func _initialize() -> void:
 	manager.dish_radius = 240.0
 	manager.cell_radius = 7.0
 	manager._ready()
+	var field: RefCounted = environment.get("field") as RefCounted
 
 	var constants: Dictionary = genome_script.get_script_constant_map()
 	var genome: RefCounted = genome_script.new() as RefCounted
@@ -35,54 +37,104 @@ func _initialize() -> void:
 	genome.call("set_modes", genome_script.call("solo_photo_modes"))
 	for i in range(ZYGOTES):
 		var angle: float = TAU * float(i) / float(ZYGOTES)
+		# 投放点放在受光区附近（光源在边缘，半径 0.95R 处），而不是皿心 ——
+		# 皿心光照只有 ~0.15，低于 break-even 时整群会直接饿死，测不到拥挤。
 		manager.call("register_zygote", i + 1, i, -1, genome,
-			Vector2(cos(angle), sin(angle)) * 60.0, 1.0, 0)
+			Vector2(cos(angle), sin(angle)) * 190.0, 1.0, 0)
 	var cells: RefCounted = manager.get("cells") as RefCounted
 	var weights: PackedFloat32Array = cells.get("neural_weights") as PackedFloat32Array
 	for i in range(weights.size()):
 		weights[i] = 0.0
 	cells.set("neural_weights", weights)
 
-	print("SELECTION: light_mode=%d intensity=%.2f falloff=%.2f division_mass=%.2f" % [
-		int(environment.light_source_mode), float(environment.light_intensity),
-		float(environment.light_falloff), 0.24])
+	var base: float = float(manager.get("base_metabolic_cost"))
+	var photo: float = float(manager.get("photosynthetic_intake_rate"))
+	var break_even: float = base / maxf(photo, 1e-9)
+	print("SELECTION: base=%.3f photo=%.3f break_even_light=%.3f" % [base, photo, break_even])
 
-	var previous_alive: int = int(cells.call("alive_count"))
+	var capacity: int = int(cells.call("size"))
+	var last_light: PackedFloat32Array = PackedFloat32Array()
+	last_light.resize(capacity)
+	last_light.fill(-1.0)
+	var death_light: Array[float] = []
 	var births: int = 0
 	var deaths: int = 0
+	var previous_alive: PackedByteArray = (cells.get("cell_alive") as PackedByteArray).duplicate()
 	var curve: Array[String] = []
+
 	for tick in range(TICKS):
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 		environment.call("advance_field_tick")
-		var alive_now: int = int(cells.call("alive_count"))
-		if alive_now > previous_alive:
-			births += alive_now - previous_alive
-		elif alive_now < previous_alive:
-			deaths += previous_alive - alive_now
-		previous_alive = alive_now
-		if (tick + 1) % SAMPLE_EVERY == 0:
-			curve.append("%d:%d" % [tick + 1, alive_now])
+		if (tick + 1) % SAMPLE_EVERY != 0:
+			continue
+		var alive: PackedByteArray = cells.get("cell_alive") as PackedByteArray
+		var pos_x: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+		var pos_y: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
+		if alive.size() > last_light.size():
+			last_light.resize(alive.size())
+			last_light.fill(-1.0)
+		# 按位置采样光照（通道 3）。
+		var positions: Array[Vector2] = []
+		var slot_of: PackedInt32Array = PackedInt32Array()
+		for i in range(alive.size()):
+			if alive[i] == 0:
+				continue
+			positions.append(Vector2(pos_x[i], pos_y[i]))
+			slot_of.append(i)
+		if positions.size() > 0:
+			var samples: PackedFloat32Array = field.call("sample_cells_flat", positions) as PackedFloat32Array
+			if samples.size() >= positions.size() * 5:
+				for k in range(positions.size()):
+					last_light[slot_of[k]] = samples[k * 5 + 3]
+		# 存活 → 死亡 的转变，归档最后一次光照。
+		var alive_now: int = 0
+		for i in range(alive.size()):
+			if alive[i] != 0:
+				alive_now += 1
+				if i >= previous_alive.size() or previous_alive[i] == 0:
+					births += 1
+			elif i < previous_alive.size() and previous_alive[i] != 0:
+				deaths += 1
+				if last_light[i] >= 0.0:
+					death_light.append(last_light[i])
+		previous_alive = alive.duplicate()
+		curve.append("%d:%d" % [tick + 1, alive_now])
 		if alive_now >= STOP_CELLS:
-			curve.append("%d:%d(stop)" % [tick + 1, alive_now])
 			break
 
-	var energies: PackedFloat32Array = cells.get("cell_energy") as PackedFloat32Array
-	var alive: PackedByteArray = cells.get("cell_alive") as PackedByteArray
-	var alive_n: int = 0
-	var sum_energy: float = 0.0
-	var min_energy: float = INF
-	var starving: int = 0
-	for i in range(energies.size()):
-		if alive[i] == 0:
-			continue
-		alive_n += 1
-		sum_energy += float(energies[i])
-		min_energy = minf(min_energy, float(energies[i]))
-		if float(energies[i]) < 0.01:
-			starving += 1
-	print("SELECTION: cells=%d births=%d deaths=%d mean_energy=%.4f min_energy=%.4f starving=%d" % [
-		alive_n, births, deaths, sum_energy / float(maxi(1, alive_n)),
-		0.0 if min_energy == INF else min_energy, starving])
+	# 终局：存活细胞的光照分布
+	var alive_final: PackedByteArray = cells.get("cell_alive") as PackedByteArray
+	var pos_x_final: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var pos_y_final: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
+	var survivor_light: Array[float] = []
+	var positions_final: Array[Vector2] = []
+	for i in range(alive_final.size()):
+		if alive_final[i] != 0:
+			positions_final.append(Vector2(pos_x_final[i], pos_y_final[i]))
+	if positions_final.size() > 0:
+		var samples_final: PackedFloat32Array = field.call("sample_cells_flat", positions_final) as PackedFloat32Array
+		for k in range(mini(positions_final.size(), int(samples_final.size() / 5))):
+			survivor_light.append(samples_final[k * 5 + 3])
+
+	print("SELECTION: alive=%d births=%d deaths=%d" % [survivor_light.size(), births, deaths])
+	print("SELECTION: survivor_light %s" % _stats(survivor_light, break_even))
+	print("SELECTION: death_light    %s" % _stats(death_light, break_even))
 	print("SELECTION: curve=[%s]" % ", ".join(curve))
 	manager.free()
 	environment.free()
+
+func _stats(values: Array[float], break_even: float) -> String:
+	if values.is_empty():
+		return "n=0"
+	var sorted: Array[float] = values.duplicate()
+	sorted.sort()
+	var total: float = 0.0
+	var below: int = 0
+	for v in sorted:
+		total += v
+		if v < break_even:
+			below += 1
+	var n: int = sorted.size()
+	return "n=%d mean=%.3f p10=%.3f median=%.3f p90=%.3f below_break_even=%.1f%%" % [
+		n, total / float(n), sorted[int(n * 0.1)], sorted[int(n * 0.5)], sorted[mini(n - 1, int(n * 0.9))],
+		100.0 * float(below) / float(n)]
