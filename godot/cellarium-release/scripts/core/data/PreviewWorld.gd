@@ -213,8 +213,8 @@ func _collect_splits() -> void:
 	if cells == null:
 		return
 	var division_ticks: PackedInt32Array = cells.get("cell_division_tick")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	for i in _live_indices(cells):
 		var now_tick: int = int(division_ticks[i]) if i < division_ticks.size() else -2
 		var was_tick: int = int(_last_division_ticks.get(i, -2))
@@ -268,8 +268,8 @@ func _build_shared_chords(cells: RefCounted, indices: Array[int]) -> Dictionary:
 	var lists: Dictionary = {}
 	for index in indices:
 		lists[index] = []
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
@@ -319,8 +319,8 @@ func snapshot_cells() -> Array[Dictionary]:
 		return result
 	var indices: Array[int] = _live_indices(cells)
 	var chord_lists: Dictionary = _build_shared_chords(cells, indices)
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	for i in indices:
 		var pos: Vector2 = _local(Vector2(pos_x[i], pos_y[i]))
 		var radius: float = _scaled_radius(cells, i)
@@ -399,8 +399,8 @@ func snapshot_split_indicators() -> Array[Dictionary]:
 	var cells: RefCounted = _cells()
 	if cells == null:
 		return result
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var types: PackedByteArray = cells.get("cell_type")
 	for i in _live_indices(cells):
 		var mode_id: int = int(cells.call("get_mode", i))

@@ -256,6 +256,11 @@ func _ready() -> void:
 ## （LIPOCYTE 把溢出量存进 `cell.S`，上限 1.8）。旧实现没有上限，细胞会囤积远超分裂阈值的能量，
 ## 一次分裂后亲子都还在阈值以上，于是连裂成一团。
 const CELL_ENERGY_MAX: float = 0.36
+## v0.80.0：分裂出生中心距 = 该比例 × 母细胞半径。**0.2 与 Cell Lab 逐字节一致**
+## （Macro 版 `d8 = r*0.05*2`，母子各偏 ±d8）。调大只会让出生瞬间重叠更少、弹开更缓；
+## 调小会让深重叠更极端。**它不是 NaN 的成因** —— 接触力现在在 s→0 时也有上界，
+## 所以这个值可以自由调手感，不会引发数值问题。
+const BIRTH_SEPARATION_RATIO: float = 0.2
 ## v0.51.0：分裂产物最小质量。Cell Lab 判死段是 `cell.w < 0.072`，而它的分裂阈值 Gene.b 约 0.2，
 ## 即「低于阈值的 0.36 倍就不该存在」。本项目默认阈值 0.05，直接套 0.072 会杀死默认基因组，
 ## 因此按同一比例取相对值，只在**分裂产物**上判定（不做每 tick 全局判死）。
@@ -325,15 +330,15 @@ func get_live_inspection() -> Dictionary:
 	base["position"] = cells.call("get_position", index)
 	# v0.72.0：诊断加显式速度与「距皿心距离」。速度是 v0.64 起的 `cell_vel`，
 	# 旧档缺该数组时退回 `pos − prev`（与物理步同一口径）。
-	var vel_x_values: PackedFloat32Array = cells.get("cell_vel_x")
-	var vel_y_values: PackedFloat32Array = cells.get("cell_vel_y")
+	var vel_x_values: PackedFloat64Array = cells.get("cell_vel_x")
+	var vel_y_values: PackedFloat64Array = cells.get("cell_vel_y")
 	var velocity: Vector2 = Vector2.ZERO
 	if index < vel_x_values.size() and index < vel_y_values.size():
 		velocity = Vector2(vel_x_values[index], vel_y_values[index])
 	else:
 		var pos_now: Vector2 = cells.call("get_position", index) as Vector2
-		var prev_x_values: PackedFloat32Array = cells.get("cell_prev_x")
-		var prev_y_values: PackedFloat32Array = cells.get("cell_prev_y")
+		var prev_x_values: PackedFloat64Array = cells.get("cell_prev_x")
+		var prev_y_values: PackedFloat64Array = cells.get("cell_prev_y")
 		if index < prev_x_values.size() and index < prev_y_values.size():
 			velocity = pos_now - Vector2(prev_x_values[index], prev_y_values[index])
 	base["velocity"] = velocity
@@ -608,9 +613,9 @@ func advance_physics_tick(dt: float) -> void:
 		# v0.64.0：角速度回写。空数组时 `next_spin` 原样返回输入，旧行为不变。
 		# 只在传入了非空 spin 时写回：旧调用（空数组）会让 `next_spin` 为空，
 		# 直接 set 会把 `cell_spin` 整个清空。
-		if stepped.has("spin") and not (stepped["spin"] as PackedFloat32Array).is_empty():
+		if stepped.has("spin") and not (stepped["spin"] as PackedFloat64Array).is_empty():
 			cells.set("cell_spin", stepped["spin"])
-		if stepped.has("vel_x") and not (stepped["vel_x"] as PackedFloat32Array).is_empty():
+		if stepped.has("vel_x") and not (stepped["vel_x"] as PackedFloat64Array).is_empty():
 			cells.set("cell_vel_x", stepped["vel_x"])
 			cells.set("cell_vel_y", stepped["vel_y"])
 		# v0.52.1：内核只报索引，不改连接数组。倒序删除避免索引位移。
@@ -762,8 +767,8 @@ func _field_sample_positions() -> Array[Vector2]:
 	# CellArray.get_position() 本身即 Vector2(cell_pos_x[i], cell_pos_y[i])，逐位等价。
 	var positions: Array[Vector2] = []
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	# 诊断开关：CELLARIUM_SENSE_AHEAD=0 时前瞻点退回脚下（两组位置相同 → 差分恒 0）。
 	var sense_ahead: bool = OS.get_environment("CELLARIUM_SENSE_AHEAD") != "0"
@@ -961,8 +966,8 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
 	var types: PackedByteArray = cells.get("cell_type")
 	var behavior_intents: PackedFloat32Array = cells.get("behavior_intents")
-	var positions: PackedFloat32Array = cells.get("cell_pos_x")
-	var positions_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var positions: PackedFloat64Array = cells.get("cell_pos_x")
+	var positions_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var org_alive_flags: PackedByteArray = organisms.get("org_alive")
 	var health: PackedFloat32Array = organisms.get("org_health")
 	perf_probe.call("end", "metab_env_arrays")
@@ -1255,7 +1260,8 @@ func _apply_autonomous_lifecycle() -> void:
 		# v0.21.0：Cell Lab e(double) 还原 —— 出生中心距 0.2r（半径当帧保持母半径 → 两个贴靠半圆）。
 		# v0.55.0：连接改成端点模型后不再需要 `division_separation`（静止目标是端点重合 = 1.2r），
 		# 出生位置仍按 0.2r，由下一 tick 的连接约束把它们拉到 1.2r。
-		var birth_separation: float = maxf(0.5, cell_radius * 0.2 * radius_scale)
+		# v0.80.0：比例提成常量 `BIRTH_SEPARATION_RATIO`，便于调手感。
+		var birth_separation: float = maxf(0.5, cell_radius * BIRTH_SEPARATION_RATIO * radius_scale)
 		var birth_origin: Vector2 = cells.call("get_position", cell_index)
 		var child_index: int = int(cells.call("divide_cell", cell_index, split_axis, birth_separation))
 		if child_index < 0:
@@ -1458,8 +1464,8 @@ func _apply_signal_secretion(dt: float) -> void:
 	if environment_manager == null or dt <= 0.0 or not environment_manager.has_method("add_signal_source"):
 		return
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var native_neural: RefCounted = _get_native_neural()
 	if native_neural != null and native_neural.has_method("collect_signal_sources"):
 		# v0.35.0：只筛出非零分泌源，amount 用 double 返回；环境写入仍在原 cell index 顺序。
@@ -1553,8 +1559,8 @@ func _nearest_alive_cell(position: Vector2, max_distance: float) -> int:
 	var best_index: int = -1
 	var best_distance_sq: float = max_distance * max_distance
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	for cell_index in range(alive.size()):
 		if alive[cell_index] == 0:
 			continue
@@ -1911,8 +1917,8 @@ func _apply_tool_command(command: Dictionary) -> int:
 			if b == a:
 				var candidates: Array[int] = []
 				var alive: PackedByteArray = cells.get("cell_alive")
-				var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-				var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+				var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+				var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 				for cell_index in range(alive.size()):
 					if cell_index == a or alive[cell_index] == 0:
 						continue
@@ -2100,8 +2106,8 @@ func _apply_agent_command(command: Dictionary) -> int:
 			var radius: float = clampf(float(args.get("radius", 24.0)), 1.0, 256.0)
 			var removed: int = 0
 			var alive: PackedByteArray = cells.get("cell_alive")
-			var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-			var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+			var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+			var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 			for index in range(alive.size() - 1, -1, -1):
 				if alive[index] == 0:
 					continue

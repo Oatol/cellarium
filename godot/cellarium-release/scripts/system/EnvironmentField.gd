@@ -356,8 +356,8 @@ func add_source(channel_index: int, x: int, y: int, amount: float) -> bool:
 ## get_grid_position → add_source 的调用链：同一脚本内静态调用 get_grid_position，
 ## 内联 add_source 的边界检查与写入，仅把 N 次跨对象动态 call 合成 1 次。
 ## cell_indices 升序（来自 collect_signal_sources），累加顺序与原逐源循环完全一致。
-func add_signal_sources_batch(cell_indices: PackedInt32Array, pos_x: PackedFloat32Array,
-		pos_y: PackedFloat32Array, amounts: PackedFloat64Array) -> int:
+func add_signal_sources_batch(cell_indices: PackedInt32Array, pos_x: PackedFloat64Array,
+		pos_y: PackedFloat64Array, amounts: PackedFloat64Array) -> int:
 	var written: int = 0
 	var pending: PackedFloat32Array = _pending_sources[4]
 	for source_index in range(cell_indices.size()):

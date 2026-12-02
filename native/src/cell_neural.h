@@ -51,6 +51,6 @@ public:
 	// Returns ascending cell indices and double secretion amounts; environment
 	// add_signal_source side effects remain in GDScript.
 	Dictionary collect_signal_sources(const PackedByteArray &alive,
-			const PackedFloat32Array &intents, const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, double dt);
+			const PackedFloat32Array &intents, const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, double dt);
 };

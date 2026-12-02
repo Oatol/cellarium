@@ -140,8 +140,8 @@ func _run_case(label: String, mother_orientation_deg: float, split_angle_deg: fl
 ## 位置对称时 axis_dy 必须为 0（两子代在轴的同一侧偏移量相等 → 差为 0）。
 ## `perp` 是中点离**分裂原点**的垂直距离，反映整体漂移，不是两子代的相对偏移。
 func _geometry(cells: RefCounted, axis: float) -> Dictionary:
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var dir: Vector2 = Vector2.RIGHT.rotated(axis)
 	var normal: Vector2 = Vector2(-dir.y, dir.x)
 	var delta: Vector2 = Vector2(pos_x[1] - pos_x[0], pos_y[1] - pos_y[0])

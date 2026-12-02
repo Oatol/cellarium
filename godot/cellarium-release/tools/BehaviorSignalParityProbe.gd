@@ -19,10 +19,10 @@ func _initialize() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 53589793
 	var alive: PackedByteArray = PackedByteArray()
-	var pos_x: PackedFloat32Array = PackedFloat32Array()
-	var pos_y: PackedFloat32Array = PackedFloat32Array()
-	var prev_x: PackedFloat32Array = PackedFloat32Array()
-	var prev_y: PackedFloat32Array = PackedFloat32Array()
+	var pos_x: PackedFloat64Array = PackedFloat64Array()
+	var pos_y: PackedFloat64Array = PackedFloat64Array()
+	var prev_x: PackedFloat64Array = PackedFloat64Array()
+	var prev_y: PackedFloat64Array = PackedFloat64Array()
 	var intents: PackedFloat32Array = PackedFloat32Array()
 	var outputs: PackedFloat32Array = PackedFloat32Array()
 	alive.resize(N); pos_x.resize(N); pos_y.resize(N)
@@ -64,7 +64,7 @@ func _reference_copy(alive: PackedByteArray, intents: PackedFloat32Array,
 	return result
 
 func _reference_signal(alive: PackedByteArray, intents: PackedFloat32Array,
-		pos_x: PackedFloat32Array, pos_y: PackedFloat32Array, dt: float) -> Dictionary:
+		pos_x: PackedFloat64Array, pos_y: PackedFloat64Array, dt: float) -> Dictionary:
 	var indices: PackedInt32Array = PackedInt32Array()
 	var amounts: PackedFloat64Array = PackedFloat64Array()
 	for cell_index in range(alive.size()):

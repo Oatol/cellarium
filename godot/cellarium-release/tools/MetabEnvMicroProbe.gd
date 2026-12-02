@@ -49,8 +49,8 @@ func _initialize() -> void:
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var types: PackedByteArray = cells.get("cell_type")
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var energies: PackedFloat32Array = (cells.get("cell_energy") as PackedFloat32Array).duplicate()
 	var organisms: RefCounted = manager.get("organisms") as RefCounted
 	var health: PackedFloat32Array = organisms.get("org_health").duplicate()

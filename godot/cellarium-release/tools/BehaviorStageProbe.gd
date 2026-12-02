@@ -99,8 +99,8 @@ func _initialize() -> void:
 	var field_begin_us: float = float(Time.get_ticks_usec() - t) / float(REPEATS)
 
 	# build_behavior_env 内部：build_neighbor_csr
-	var cell_pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var cell_pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var cell_pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var cell_pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var cell_alive: PackedByteArray = cells.get("cell_alive")
 	t = Time.get_ticks_usec()
 	for i in range(REPEATS):

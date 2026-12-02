@@ -4,7 +4,9 @@ extends RefCounted
 ## 纯 RefCounted，无 class_name，调用方 preload。schema_version 只升不降。
 ## 不修改 GNP1 冻结格式；species_id / lineage_id 作为运行时元数据随基因组池一起保存。
 
-const SCHEMA_VERSION: int = 10
+## v0.80.0：位置/速度/角速度改用 PackedFloat64Array（schema 10 → 11）。
+## 旧档（≤10）里这些数组是 float32，恢复时按目标槽类型自动升位，无需人工迁移。
+const SCHEMA_VERSION: int = 11
 const SAVE_FORMAT: String = "cellarium.gsave.v1"
 const CELL_PHYSICS_SCRIPT: Script = preload("res://scripts/system/CellPhysics.gd")
 
@@ -200,11 +202,11 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 		if not cell_data.has(array_name):
 			push_error("SaveManager: missing cell array %s" % array_name)
 			return false
-		cells.set(array_name, _copy_array(cell_data[array_name]))
+		cells.set(array_name, _copy_for_slot(cells, array_name, cell_data[array_name]))
 
 	for array_name in PHENOTYPE_ARRAY_NAMES:
 		if cell_data.has(array_name):
-			cells.set(array_name, _copy_array(cell_data[array_name]))
+			cells.set(array_name, _copy_for_slot(cells, array_name, cell_data[array_name]))
 		else:
 			var default_value: float = -1.0 if array_name.begins_with("cell_color") else 1.0
 			var restored_values: PackedFloat32Array = PackedFloat32Array()
@@ -214,7 +216,7 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 
 	for array_name in MODE_ARRAY_NAMES:
 		if cell_data.has(array_name):
-			cells.set(array_name, _copy_array(cell_data[array_name]))
+			cells.set(array_name, _copy_for_slot(cells, array_name, cell_data[array_name]))
 		else:
 			var restored_mode_values: PackedByteArray = PackedByteArray()
 			restored_mode_values.resize(int(cells.get("cell_pos_x").size()))
@@ -222,7 +224,7 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 
 	for array_name in TELOMERE_ARRAY_NAMES:
 		if cell_data.has(array_name):
-			cells.set(array_name, _copy_array(cell_data[array_name]))
+			cells.set(array_name, _copy_for_slot(cells, array_name, cell_data[array_name]))
 		else:
 			var restored_telomeres: PackedInt32Array = PackedInt32Array()
 			restored_telomeres.resize(int(cells.get("cell_pos_x").size()))
@@ -235,11 +237,11 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 	var restored_baseline: PackedFloat32Array = PackedFloat32Array()
 	var restored_energy: PackedFloat32Array = PackedFloat32Array()
 	if cell_data.has("cell_radius_baseline"):
-		restored_baseline = _copy_array(cell_data["cell_radius_baseline"])
+		restored_baseline = _copy_array(cell_data["cell_radius_baseline"]) as PackedFloat32Array
 	else:
 		restored_baseline = effective_scales.duplicate()
 	if cell_data.has("cell_energy_scale"):
-		restored_energy = _copy_array(cell_data["cell_energy_scale"])
+		restored_energy = _copy_array(cell_data["cell_energy_scale"]) as PackedFloat32Array
 	else:
 		restored_energy.resize(cell_count)
 		restored_energy.fill(1.0)
@@ -250,7 +252,7 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 
 	for array_name in DIVISION_TICK_ARRAY_NAMES:
 		if cell_data.has(array_name):
-			cells.set(array_name, _copy_array(cell_data[array_name]))
+			cells.set(array_name, _copy_for_slot(cells, array_name, cell_data[array_name]))
 		else:
 			var restored_ticks: PackedInt32Array = PackedInt32Array()
 			restored_ticks.resize(cell_count)
@@ -270,6 +272,18 @@ static func restore(snapshot: Dictionary, org_manager: Node, env_manager: Node, 
 		restored_orientation.resize(cell_count)
 		restored_orientation.fill(0.0)
 	cells.set("cell_orientation", restored_orientation)
+
+	# v0.80.0：`cell_spin` / `cell_vel_x` / `cell_vel_y` 是 v0.64.0 起的确定性状态，
+	# 但此前只被 capture 收录、**恢复时漏掉** —— 读档会把全部速度与角速度清零，
+	# 与 state hash 不一致（SaveCompatProbe 抓到的）。这里补齐；旧档缺数组时填 0。
+	for direction_name in ["cell_spin", "cell_vel_x", "cell_vel_y"]:
+		if cell_data.has(direction_name):
+			cells.set(direction_name, _copy_for_slot(cells, direction_name, cell_data[direction_name]))
+		else:
+			var zeros: PackedFloat64Array = PackedFloat64Array()
+			zeros.resize(cell_count)
+			zeros.fill(0.0)
+			cells.set(direction_name, zeros)
 	# v0.55.0：连接改存两侧局部角。新档直接读；旧档（schema ≤ 9）只有 `link_angle`（世界角）
 	# 或连它都没有 —— 两种情况都按「恢复后的两端位置 + 朝向」反推局部角，读档后几何不突变。
 	var restored_local_a: PackedFloat32Array = PackedFloat32Array()
@@ -513,9 +527,25 @@ static func load_from_file(path: String) -> Dictionary:
 		return {}
 	return decoded as Dictionary
 
+## v0.80.0：按**目标槽的当前类型**复制。位置/速度已升为 float64，
+## 旧档里的 float32 数组必须在这里升位，否则 `cells.set` 会因类型不符失败。
+static func _copy_for_slot(cells: RefCounted, array_name: String, source: Variant) -> Variant:
+	var value: Variant = _copy_array(source)
+	var current: Variant = cells.get(array_name)
+	if current is PackedFloat64Array and value is PackedFloat32Array:
+		var src: PackedFloat32Array = value
+		var converted: PackedFloat64Array = PackedFloat64Array()
+		converted.resize(src.size())
+		for i in range(src.size()):
+			converted[i] = float(src[i])
+		return converted
+	return value
+
 static func _copy_array(source: Variant) -> Variant:
 	if source is PackedFloat32Array:
 		return (source as PackedFloat32Array).duplicate()
+	if source is PackedFloat64Array:
+		return (source as PackedFloat64Array).duplicate()
 	if source is PackedInt32Array:
 		return (source as PackedInt32Array).duplicate()
 	if source is PackedInt64Array:

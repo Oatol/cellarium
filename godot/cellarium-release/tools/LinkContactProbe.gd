@@ -79,8 +79,8 @@ func _initialize() -> void:
 	var cells: RefCounted = manager.get("cells") as RefCounted
 	var link_a: PackedInt32Array = cells.get("link_cell_a") as PackedInt32Array
 	var link_b: PackedInt32Array = cells.get("link_cell_b") as PackedInt32Array
-	var px: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-	var py: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+	var px: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var py: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 	var scales: PackedFloat32Array = cells.get("cell_radius_scale") as PackedFloat32Array
 	var radius: float = float(manager.get("cell_radius"))
 	var ratios: Array[float] = []

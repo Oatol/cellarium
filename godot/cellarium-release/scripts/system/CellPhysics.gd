@@ -79,15 +79,15 @@ const FLAT_KEY_OFFSET: int = 1000000
 const FLAT_KEY_SPAN: int = 2000001
 
 static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, normal_damping: float, radius_scales: PackedFloat32Array = PackedFloat32Array(), base_radius: float = 0.0,
-		vel_x: PackedFloat32Array = PackedFloat32Array(),
-		vel_y: PackedFloat32Array = PackedFloat32Array()) -> int:
+		vel_x: PackedFloat64Array = PackedFloat64Array(),
+		vel_y: PackedFloat64Array = PackedFloat64Array()) -> int:
 	if cells == null or radius <= 0.0 or normal_damping < 0.0 or normal_damping > 1.0:
 		return -1
 	var count: int = int(cells.call("size"))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	# v0.68.0：显式速度模型下必须反射 `cell_vel`，只改 `prev` 对物理无效 ——
 	# 撞墙后速度仍指向墙外，细胞被永久压在边界上（贴墙不动）。
@@ -169,8 +169,8 @@ static func project_to_dish(cells: RefCounted, center: Vector2, radius: float, n
 static func resolve_collisions(cells: RefCounted, cell_radius: float, radius_scales: PackedFloat32Array = PackedFloat32Array(), stiffnesses: PackedFloat32Array = PackedFloat32Array()) -> int:
 	if cells == null or cell_radius <= 0.0:
 		return -1
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var resolved: int = 0
 	# 连锁碰撞需要多轮：A 被外细胞推进 B 后，单轮按旧 pairs 已无法再分离 A/B。
 	# v0.30.0：pairs 改为扁平 PackedInt32Array（a,b 交替），每 3 轮用同一顺序重建；
@@ -241,13 +241,13 @@ static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 	acc.resize(count * 3)
 	acc.fill(0.0)
 	# v0.64.0：第三分量是角速度增量（滚动无滑松弛）。
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
-	var spins: PackedFloat32Array = cells.get("cell_spin")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
+	var spins: PackedFloat64Array = cells.get("cell_spin")
 	var use_spin: bool = prev_x.size() >= count and prev_y.size() >= count and spins.size() >= count
 	var spin_gain: float = spin_coupling if spin_coupling > 0.0 else 0.15
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var radius_scales: PackedFloat32Array = cells.get("cell_radius_scale")
 	var stiffnesses: PackedFloat32Array = cells.get("cell_stiffness")
@@ -326,15 +326,22 @@ static func accumulate_contact_forces(cells: RefCounted, cell_radius: float,
 					if s2 >= sum_radius * sum_radius or s2 <= 1e-12:
 						continue
 					var s: float = sqrt(s2)
-					var d50: float = ((-s + r1 - r2) * (-s - r1 + r2) * (-s + r1 + r2) * (s + r1 + r2)) / s2
+					# v0.80.0：把 Heron 式钳进有效域 |r1−r2| ≤ s ≤ r1+r2。一圆完全含于另一圆时
+					# 弦长不存在，直接算会得到负的 d50 甚至 -inf。
+					var diff_radius: float = absf(r1 - r2)
+					var s_valid: float = diff_radius if s < diff_radius else s
+					var d50: float = ((-s_valid + r1 - r2) * (-s_valid - r1 + r2) * (-s_valid + r1 + r2) * (s_valid + r1 + r2)) / (s_valid * s_valid)
 					var k1: float = 1.0
 					var k2: float = 1.0
 					if a < stiffnesses.size():
 						k1 = clampf(float(stiffnesses[a]), 0.25, 2.0)
 					if b < stiffnesses.size():
 						k2 = clampf(float(stiffnesses[b]), 0.25, 2.0)
-					# v0.70.0：单对冲量上限，防 `d50/s` 在深重叠时发散。
-					var raw_magnitude: float = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * dt
+					# v0.80.0：分母从 `s` 改为 `max(s, 0.05·(r1+r2))` —— 原式 `/s` 在 s→0 时按 1/s
+					# 发散。钳制点取 5% 相切距（= 0.1r），**低于分裂出生距 0.2r**，所以分裂弹开的
+					# 推力与旧版一致；只有近乎完全重合的病态重叠才封顶，力因此有界。
+					var s_denom: float = s_valid if s_valid > sum_radius * 0.05 else sum_radius * 0.05
+					var raw_magnitude: float = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s_denom * dt
 					var impulse_cap: float = cell_radius * 2.0 if cell_radius > 0.0 else 1.0
 					var magnitude: float = minf(raw_magnitude, impulse_cap)
 					var nx: float = dx / s
@@ -368,8 +375,8 @@ static func resolve_collisions_soft(cells: RefCounted, cell_radius: float, radiu
 	if cells == null or cell_radius <= 0.0:
 		return -1
 	var count: int = int(cells.call("size"))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var effective_cell_size: float = cell_size
 	if effective_cell_size <= 0.0:
@@ -466,15 +473,15 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 		impulse_y: PackedFloat32Array = PackedFloat32Array(),
 		spin_impulse: PackedFloat32Array = PackedFloat32Array(),
 		spin_damping: float = SPIN_DAMPING,
-		vel_x: PackedFloat32Array = PackedFloat32Array(),
-		vel_y: PackedFloat32Array = PackedFloat32Array()) -> void:
+		vel_x: PackedFloat64Array = PackedFloat64Array(),
+		vel_y: PackedFloat64Array = PackedFloat64Array()) -> void:
 	if cells == null or dt <= 0.0:
 		return
 	var count: int = int(cells.call("size"))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	# v0.62.0：接触力模型的冲量入口。空数组时与旧积分完全一致。
 	var use_impulse: bool = impulse_x.size() >= count and impulse_y.size() >= count
@@ -520,7 +527,7 @@ static func step(cells: RefCounted, dt: float, cell_radius: float = 7.0,
 	# v0.64.0：角速度积分。只有未连接细胞把 spin 写进朝向 —— 已连接细胞的朝向由连接
 	# 端点几何约束（`link_local_a/b` 是相对朝向的），再叠独立旋转会与求解器打架。
 	if spin_impulse.size() >= count:
-		var spins: PackedFloat32Array = cells.get("cell_spin")
+		var spins: PackedFloat64Array = cells.get("cell_spin")
 		var orientations: PackedFloat32Array = cells.get("cell_orientation")
 		var link_counts: PackedByteArray = cells.get("cell_link_count")
 		var damping_spin: float = clampf(spin_damping, 0.0, 1.0)
@@ -551,8 +558,8 @@ static func query_neighbors_cached(cells: RefCounted, cell_index: int, buckets: 
 	var alive: PackedByteArray = cells.get("cell_alive")
 	if alive[cell_index] == 0 or buckets.is_empty():
 		return neighbors
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var cell_x: int = floori(pos_x[cell_index] / SPATIAL_HASH_CELL_SIZE)
 	var cell_y: int = floori(pos_y[cell_index] / SPATIAL_HASH_CELL_SIZE)
 	for offset_y in range(-1, 2):
@@ -578,8 +585,8 @@ static func query_neighbors(cells: RefCounted, cell_index: int) -> Array[int]:
 	var alive: PackedByteArray = cells.get("cell_alive")
 	if alive[cell_index] == 0:
 		return neighbors
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var buckets: Dictionary = build_spatial_hash(cells)
 	var cell_x: int = floori(pos_x[cell_index] / SPATIAL_HASH_CELL_SIZE)
 	var cell_y: int = floori(pos_y[cell_index] / SPATIAL_HASH_CELL_SIZE)
@@ -625,8 +632,8 @@ static func build_collision_pairs(cells: RefCounted) -> Array[Vector2i]:
 static func build_spatial_hash(cells: RefCounted) -> Dictionary:
 	var buckets: Dictionary = {}
 	var count: int = int(cells.call("size"))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	for cell_index in range(count):
 		if alive[cell_index] == 0:
@@ -651,8 +658,8 @@ static func build_spatial_hash_flat(cells: RefCounted) -> Dictionary:
 	if cells == null:
 		return buckets
 	var count: int = int(cells.call("size"))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	for cell_index in range(count):
 		if alive[cell_index] == 0:
@@ -679,8 +686,8 @@ static func query_neighbors_flat(cells: RefCounted, cell_index: int, buckets: Di
 	var alive: PackedByteArray = cells.get("cell_alive")
 	if alive[cell_index] == 0:
 		return neighbors
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var cell_x: int = floori(pos_x[cell_index] / SPATIAL_HASH_CELL_SIZE)
 	var cell_y: int = floori(pos_y[cell_index] / SPATIAL_HASH_CELL_SIZE)
 	for offset_y in range(-1, 2):
@@ -703,8 +710,8 @@ static func build_collision_pairs_flat(cells: RefCounted, cell_radius: float = 0
 	var flat_buckets: Dictionary = buckets if not buckets.is_empty() else build_spatial_hash_flat(cells)
 	var count: int = int(cells.call("size"))
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	## v0.30.0：只剔除「远到 6 轮修正也不可能相碰」的候选对（距离 > 2×接触距离），
 	## 保留下来的对仍按原桶遍历顺序输出。连锁重叠靠这些近邻对求解，hash 不变。
 	for a in range(count):
@@ -778,10 +785,10 @@ static func derive_link_rest_lengths(cells: RefCounted, cell_radius: float) -> v
 ## 位置部分是软弹簧 PBD（`stiffness * 硬化 * 连接数分摊`），旋转部分用小增益近似。
 static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float = 7.0,
 		use_velocity: bool = false) -> void:
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
@@ -793,8 +800,8 @@ static func _solve_links(cells: RefCounted, cell_count: int, cell_radius: float 
 	# v0.65.0：连接阻尼作用在速度还是位置上，由**调用方**决定 ——
 	# 不能从 `cells` 里有没有 `cell_vel_x` 推断：`PhysicsStepParityProbe` 构造的 CellArray
 	# 带该数组但走的是旧路径，推断会让两条路径分叉（实测 495/2501 失败）。
-	var vel_x: PackedFloat32Array = cells.get("cell_vel_x")
-	var vel_y: PackedFloat32Array = cells.get("cell_vel_y")
+	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
+	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
 	use_velocity = use_velocity and vel_x.size() >= cell_count and vel_y.size() >= cell_count
 	var scales: PackedFloat32Array = cells.get("cell_radius_scale")
 	var count: int = link_a.size()

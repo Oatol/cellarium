@@ -45,8 +45,8 @@ func _inputs_at(native_spatial: RefCounted, field: RefCounted, positions: Array[
 	var types: PackedByteArray = PackedByteArray()
 	types.resize(positions.size())
 	types.fill(0)
-	var pos_x: PackedFloat32Array = PackedFloat32Array()
-	var pos_y: PackedFloat32Array = PackedFloat32Array()
+	var pos_x: PackedFloat64Array = PackedFloat64Array()
+	var pos_y: PackedFloat64Array = PackedFloat64Array()
 	pos_x.resize(positions.size())
 	pos_y.resize(positions.size())
 	for i in range(positions.size()):

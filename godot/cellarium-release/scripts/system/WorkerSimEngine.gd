@@ -493,8 +493,8 @@ func _write_snapshot(target: int) -> void:
 		var count_org: int = _packed_size(src_org)
 		snap.call("set_array", key, _copy_packed(src_org, dst_org, count_org), count_org)
 
-	var px: PackedFloat32Array = snap.get("pos_x") as PackedFloat32Array
-	var py: PackedFloat32Array = snap.get("pos_y") as PackedFloat32Array
+	var px: PackedFloat64Array = snap.get("pos_x") as PackedFloat64Array
+	var py: PackedFloat64Array = snap.get("pos_y") as PackedFloat64Array
 	var alive: PackedByteArray = snap.get("alive") as PackedByteArray
 	var ct: PackedByteArray = snap.get("cell_type") as PackedByteArray
 	var px_variant: Variant = _copy_packed(snap.call("get_array", "cell_pos_x"), px, n)
@@ -505,8 +505,8 @@ func _write_snapshot(target: int) -> void:
 	snap.set("pos_y", py_variant)
 	snap.set("alive", alive_variant)
 	snap.set("cell_type", ct_variant)
-	px = px_variant as PackedFloat32Array
-	py = py_variant as PackedFloat32Array
+	px = px_variant as PackedFloat64Array
+	py = py_variant as PackedFloat64Array
 	alive = alive_variant as PackedByteArray
 	ct = ct_variant as PackedByteArray
 

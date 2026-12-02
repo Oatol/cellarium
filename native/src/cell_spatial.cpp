@@ -52,7 +52,7 @@ struct GridBuckets {
 	std::vector<int32_t> data;     // cell indices grouped by bucket
 	std::unordered_map<int64_t, std::vector<int32_t>> fallback;
 
-	static GridBuckets build(const PackedFloat32Array &pos_x, const PackedFloat32Array &pos_y,
+	static GridBuckets build(const PackedFloat64Array &pos_x, const PackedFloat64Array &pos_y,
 			const PackedByteArray &alive, int count, double cell_size) {
 		GridBuckets g;
 		std::vector<int64_t> cx(static_cast<size_t>(count));
@@ -149,8 +149,8 @@ struct GridBuckets {
 
 }  // namespace
 
-Dictionary CellSpatial::build_neighbor_csr(const PackedFloat32Array &pos_x,
-		const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+Dictionary CellSpatial::build_neighbor_csr(const PackedFloat64Array &pos_x,
+		const PackedFloat64Array &pos_y, const PackedByteArray &alive,
 		double cell_size) {
 	PackedInt32Array offsets;
 	PackedInt32Array values;
@@ -221,8 +221,8 @@ PackedFloat32Array CellSpatial::collect_inputs_batch(const PackedFloat32Array &e
 	return inputs;
 }
 
-PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &pos_x,
-		const PackedFloat32Array &pos_y, const PackedFloat32Array &energies,
+PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat64Array &pos_x,
+		const PackedFloat64Array &pos_y, const PackedFloat32Array &energies,
 		const PackedByteArray &alive, const PackedByteArray &types,
 		const PackedFloat32Array &fields_flat, const PackedInt32Array &sample_indices,
 		double cell_size, double energy_max,
@@ -236,8 +236,8 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 	float *out_ptr = inputs.ptrw();
 	const uint8_t *alive_ptr = alive.ptr();
 	const uint8_t *types_ptr = types.ptr();
-	const float *px = pos_x.ptr();
-	const float *py = pos_y.ptr();
+	const double *px = pos_x.ptr();
+	const double *py = pos_y.ptr();
 	const float *energy_ptr = energies.ptr();
 	const float *fields_ptr = fields_flat.ptr();
 	const int32_t *sample_ptr = sample_indices.ptr();
@@ -289,18 +289,19 @@ PackedFloat32Array CellSpatial::collect_inputs_grid(const PackedFloat32Array &po
 	return inputs;
 }
 
-Dictionary CellSpatial::resolve_collisions(const PackedFloat32Array &pos_x_in,
-		const PackedFloat32Array &pos_y_in, const PackedByteArray &alive,
+Dictionary CellSpatial::resolve_collisions(const PackedFloat64Array &pos_x_in,
+		const PackedFloat64Array &pos_y_in, const PackedByteArray &alive,
 		const PackedFloat32Array &radius_scales,
 		const PackedFloat32Array &stiffnesses, double cell_radius,
 		double cell_size, int iterations) {
-	PackedFloat32Array pos_x = pos_x_in;
-	PackedFloat32Array pos_y = pos_y_in;
+	// v0.80.0：位置改 float64 存储，这里同步。
+	PackedFloat64Array pos_x = pos_x_in;
+	PackedFloat64Array pos_y = pos_y_in;
 	const int count = pos_x.size();
 	// v0.45：内层 pair 循环原本每次走 PackedFloat32Array::set/operator[]（含 COW 与边界检查）。
 	// 这里一次取可写裸指针，读写仍是 float32 → double → float32 的原顺序，逐位等价。
-	float *px = pos_x.ptrw();
-	float *py = pos_y.ptrw();
+	double *px = pos_x.ptrw();
+	double *py = pos_y.ptrw();
 	const uint8_t *alive_ptr = alive.ptr();
 	const float *scale_ptr = radius_scales.ptr();
 	const float *stiff_ptr = stiffnesses.ptr();
@@ -453,18 +454,19 @@ struct NanTraceSlot {
 NanTraceSlot g_nan_trace;
 } // namespace
 
-Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_in,
-		const PackedFloat32Array &pos_y_in, const PackedByteArray &alive,
+Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat64Array &pos_x_in,
+		const PackedFloat64Array &pos_y_in, const PackedByteArray &alive,
 		const PackedFloat32Array &radius_scales,
 		const PackedFloat32Array &stiffnesses, double cell_radius,
 		double cell_size, double softness,
 		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 		double link_gap_ratio, double link_length_ratio) {
-	PackedFloat32Array pos_x = pos_x_in;
-	PackedFloat32Array pos_y = pos_y_in;
+	// v0.80.0：位置改 float64 存储，这里同步。
+	PackedFloat64Array pos_x = pos_x_in;
+	PackedFloat64Array pos_y = pos_y_in;
 	const int count = pos_x.size();
-	float *px = pos_x.ptrw();
-	float *py = pos_y.ptrw();
+	double *px = pos_x.ptrw();
+	double *py = pos_y.ptrw();
 	const uint8_t *alive_ptr = alive.ptr();
 	const float *scale_ptr = radius_scales.ptr();
 	const float *stiff_ptr = stiffnesses.ptr();
@@ -549,22 +551,22 @@ Dictionary CellSpatial::resolve_collisions_soft(const PackedFloat32Array &pos_x_
 	return result;
 }
 
-PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Array &pos_x,
-		const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat64Array &pos_x,
+		const PackedFloat64Array &pos_y, const PackedByteArray &alive,
 		const PackedFloat32Array &radius_scales,
 		const PackedFloat32Array &stiffnesses, double cell_radius, double cell_size,
 		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 		double contact_stiffness, double dt,
 		double link_gap_ratio, double link_length_ratio,
-		const PackedFloat32Array &prev_x, const PackedFloat32Array &prev_y,
-		const PackedFloat32Array &spin, double spin_coupling) {
+		const PackedFloat64Array &prev_x, const PackedFloat64Array &prev_y,
+		const PackedFloat64Array &spin, double spin_coupling) {
 	const int count = alive.size();
 	PackedFloat32Array forces;
 	forces.resize(count * 3);
 	forces.fill(0.0f);
 	if (count <= 0) return forces;
-	const float *px = pos_x.ptr();
-	const float *py = pos_y.ptr();
+	const double *px = pos_x.ptr();
+	const double *py = pos_y.ptr();
 	const uint8_t *alive_ptr = alive.ptr();
 	const float *scale_ptr = radius_scales.ptr();
 	const float *stiff_ptr = stiffnesses.ptr();
@@ -591,9 +593,9 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 	// 第三分量是角速度增量（滚动无滑松弛），前两分量仍是平移冲量。
 	const bool use_spin = prev_x.size() >= count && prev_y.size() >= count
 			&& spin.size() >= count;
-	const float *prev_x_ptr = use_spin ? prev_x.ptr() : nullptr;
-	const float *prev_y_ptr = use_spin ? prev_y.ptr() : nullptr;
-	const float *spin_ptr = use_spin ? spin.ptr() : nullptr;
+	const double *prev_x_ptr = use_spin ? prev_x.ptr() : nullptr;
+	const double *prev_y_ptr = use_spin ? prev_y.ptr() : nullptr;
+	const double *spin_ptr = use_spin ? spin.ptr() : nullptr;
 	const double spin_gain = spin_coupling > 0.0 ? spin_coupling : 0.15;
 	std::vector<double> acc(static_cast<size_t>(count) * 3, 0.0);
 	const double k_contact = contact_stiffness > 0.0 ? contact_stiffness : 1.0;
@@ -632,16 +634,28 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 			const double sum_radius = r1 + r2;
 			if (s2 >= sum_radius * sum_radius || s2 <= 1e-12) return;
 			const double s = std::sqrt(s2);
+			// v0.80.0：把 Heron 式钳进有效域。d50 = 弦长²，只在 |r1−r2| ≤ s ≤ r1+r2 有定义；
+			// 一圆完全含于另一圆时（s < |r1−r2|）四个因子里有两个反号、弦长不存在，
+			// 直接算会得到负的 d50 甚至 -inf。钳到下界后 d50 = 0（无弦 = 无接触面）。
+			const double diff_radius = std::fabs(r1 - r2);
+			const double s_valid = s < diff_radius ? diff_radius : s;
 			// Cell Lab `CellWorld` 的 d50：纯代数、无超越函数；s = r1+r2 处恰为 0。
-			const double d50 = ((-s + r1 - r2) * (-s - r1 + r2) * (-s + r1 + r2) * (s + r1 + r2)) / s2;
+			const double d50 = ((-s_valid + r1 - r2) * (-s_valid - r1 + r2) *
+					(-s_valid + r1 + r2) * (s_valid + r1 + r2)) / (s_valid * s_valid);
 			double k1 = 1.0;
 			double k2 = 1.0;
 			if (a < stiff_count) k1 = clampd(static_cast<double>(stiff_ptr[a]), 0.25, 2.0);
 			if (b < stiff_count) k2 = clampd(static_cast<double>(stiff_ptr[b]), 0.25, 2.0);
 			// 力 → 每 tick 的速度增量（除以质量），调用方直接加进速度。
-			// v0.70.0：单对冲量上限。`d50/s` 在深重叠时发散（分裂出生距 0.2r），
-			// 不加钳制会把速度推到几十个半径/tick，位置随即溢出成 inf。
-			const double raw_magnitude = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s * step_dt;
+			// v0.80.0：分母从 `s` 改为 `max(s, 0.05·(r1+r2))`。原式 `/s` 在 s→0 时按 1/s 发散
+			// （无上限），是 NaN 的来源之一。
+			// 钳制点取 **5% 相切距**（= 0.1r）而不是半个相切距：分裂出生距是 0.2r，
+			// 仍在钳制线之上，**分裂弹开的推力与旧版逐位一致**；只有近乎完全重合的
+			// 病态重叠才封顶。上界 = 4·min²/(0.05·sum)/60 ≈ 0.67r / tick。
+			const double kDenomFloorRatio = 0.05;
+			const double s_denom = s_valid > sum_radius * kDenomFloorRatio
+					? s_valid : sum_radius * kDenomFloorRatio;
+			const double raw_magnitude = (d50 * k_contact) / ((0.5 / k1) + (0.5 / k2)) / s_denom * step_dt;
 			const double impulse_cap = cell_radius * 2.0 > 0.0 ? cell_radius * 2.0 : 1.0;
 			const double magnitude = raw_magnitude < impulse_cap ? raw_magnitude : impulse_cap;
 			const double nx = dx / s;
@@ -678,9 +692,9 @@ PackedFloat32Array CellSpatial::accumulate_contact_forces(const PackedFloat32Arr
 	return forces;
 }
 
-Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
-		const PackedFloat32Array &pos_y, const PackedFloat32Array &prev_x,
-		const PackedFloat32Array &prev_y, const PackedByteArray &alive,
+Dictionary CellSpatial::step_verlet_and_links(const PackedFloat64Array &pos_x,
+		const PackedFloat64Array &pos_y, const PackedFloat64Array &prev_x,
+		const PackedFloat64Array &prev_y, const PackedByteArray &alive,
 		const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 		const PackedFloat32Array &link_offsets, const PackedByteArray &link_counts,
 		const PackedFloat32Array &orientations,
@@ -691,17 +705,17 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 		double velocity_damping, double tear_ratio, double rotation_gain,
 		double rotation_max_step,
 		const PackedFloat32Array &impulse_x, const PackedFloat32Array &impulse_y,
-		const PackedFloat32Array &spin_impulse, const PackedFloat32Array &spin,
+		const PackedFloat32Array &spin_impulse, const PackedFloat64Array &spin,
 		double spin_damping,
-		const PackedFloat32Array &vel_x, const PackedFloat32Array &vel_y) {
-	PackedFloat32Array next_pos_x = pos_x;
-	PackedFloat32Array next_pos_y = pos_y;
-	PackedFloat32Array next_prev_x = prev_x;
-	PackedFloat32Array next_prev_y = prev_y;
+		const PackedFloat64Array &vel_x, const PackedFloat64Array &vel_y) {
+	PackedFloat64Array next_pos_x = pos_x;
+	PackedFloat64Array next_pos_y = pos_y;
+	PackedFloat64Array next_prev_x = prev_x;
+	PackedFloat64Array next_prev_y = prev_y;
 	PackedFloat32Array next_orientation = orientations;
-	PackedFloat32Array next_spin = spin;
-	PackedFloat32Array next_vel_x = vel_x;
-	PackedFloat32Array next_vel_y = vel_y;
+	PackedFloat64Array next_spin = spin;
+	PackedFloat64Array next_vel_x = vel_x;
+	PackedFloat64Array next_vel_y = vel_y;
 	const int count = alive.size();
 	// v0.62.0：接触力模型的冲量入口。数组为空时完全退回旧的「无外力」积分，
 	// 旧的 state hash 与 `PhysicsStepParityProbe` 的语义都不变。
@@ -712,8 +726,8 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 	// 速度由行为步写、物理步只做 `vel += impulse; vel *= damping; pos += vel`。
 	// 空数组退回旧的 Verlet 式 `v = pos − prev`（`PhysicsStepParityProbe` 依赖）。
 	const bool use_velocity = vel_x.size() >= count && vel_y.size() >= count;
-	const float *vel_x_ptr = use_velocity ? vel_x.ptr() : nullptr;
-	const float *vel_y_ptr = use_velocity ? vel_y.ptr() : nullptr;
+	const double *vel_x_ptr = use_velocity ? vel_x.ptr() : nullptr;
+	const double *vel_y_ptr = use_velocity ? vel_y.ptr() : nullptr;
 	for (int i = 0; i < count; ++i) {
 		if (alive[i] == 0) continue;
 		const double x = static_cast<double>(next_pos_x[i]);
@@ -752,8 +766,8 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 				vy *= shrink;
 			}
 		}
-		next_prev_x.set(i, static_cast<float>(x));
-		next_prev_y.set(i, static_cast<float>(y));
+		next_prev_x.set(i, x);
+		next_prev_y.set(i, y);
 		const double final_x = x + vx;
 		const double final_y = y + vy;
 		if (!g_nan_trace.valid && (!std::isfinite(final_x) || !std::isfinite(final_y))) {
@@ -765,11 +779,11 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 			g_nan_trace.vx = vx;
 			g_nan_trace.vy = vy;
 		}
-		next_pos_x.set(i, static_cast<float>(final_x));
-		next_pos_y.set(i, static_cast<float>(final_y));
+		next_pos_x.set(i, final_x);
+		next_pos_y.set(i, final_y);
 		if (use_velocity) {
-			next_vel_x.set(i, static_cast<float>(vx));
-			next_vel_y.set(i, static_cast<float>(vy));
+			next_vel_x.set(i, vx);
+			next_vel_y.set(i, vy);
 		}
 	}
 	// v0.64.0：角速度积分。只有未连接细胞（link_count == 0）把 spin 写进朝向 ——
@@ -783,7 +797,7 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 			if (alive[i] == 0) continue;
 			double angular = static_cast<double>(spin[i]) + static_cast<double>(spin_impulse[i]);
 			angular *= damping_spin;
-			next_spin.set(i, static_cast<float>(angular));
+			next_spin.set(i, angular);
 			const bool free_cell = (i < link_counts.size()) ? (link_counts[i] == 0) : true;
 			if (free_cell) {
 				const double angle = static_cast<double>(next_orientation[i]) + angular;
@@ -886,10 +900,10 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 				g_nan_trace.correction = correction;
 				g_nan_trace.extra = rest;
 			}
-			next_pos_x.set(a, static_cast<float>(new_ax));
-			next_pos_y.set(a, static_cast<float>(new_ay));
-			next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * correction));
-			next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * correction));
+			next_pos_x.set(a, new_ax);
+			next_pos_y.set(a, new_ay);
+			next_pos_x.set(b, static_cast<double>(next_pos_x[b]) - nx * correction);
+			next_pos_y.set(b, static_cast<double>(next_pos_y[b]) - ny * correction);
 		}
 	}
 	// 端点相对速度阻尼 + 过拉伸撕裂。v0.59.0：撕裂判据与位置约束一致，都用**中心距**。
@@ -933,10 +947,10 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 			rel_vx = static_cast<double>(next_vel_x[b]) - static_cast<double>(next_vel_x[a]);
 			rel_vy = static_cast<double>(next_vel_y[b]) - static_cast<double>(next_vel_y[a]);
 			const double along = (rel_vx * nx + rel_vy * ny) * velocity_damping * 0.5;
-			next_vel_x.set(a, static_cast<float>(static_cast<double>(next_vel_x[a]) + nx * along));
-			next_vel_y.set(a, static_cast<float>(static_cast<double>(next_vel_y[a]) + ny * along));
-			next_vel_x.set(b, static_cast<float>(static_cast<double>(next_vel_x[b]) - nx * along));
-			next_vel_y.set(b, static_cast<float>(static_cast<double>(next_vel_y[b]) - ny * along));
+			next_vel_x.set(a, static_cast<double>(next_vel_x[a]) + nx * along);
+			next_vel_y.set(a, static_cast<double>(next_vel_y[a]) + ny * along);
+			next_vel_x.set(b, static_cast<double>(next_vel_x[b]) - nx * along);
+			next_vel_y.set(b, static_cast<double>(next_vel_y[b]) - ny * along);
 		} else {
 			rel_vx = (static_cast<double>(next_pos_x[b]) - static_cast<double>(next_prev_x[b])) -
 					(static_cast<double>(next_pos_x[a]) - static_cast<double>(next_prev_x[a]));
@@ -944,10 +958,10 @@ Dictionary CellSpatial::step_verlet_and_links(const PackedFloat32Array &pos_x,
 					(static_cast<double>(next_pos_y[a]) - static_cast<double>(next_prev_y[a]));
 			// 位置版保留 v0.52 的 0.12：旧路径的 `rel_v` 是「整段位移」，1.0 会直接过冲。
 			const double along = (rel_vx * nx + rel_vy * ny) * 0.12 * 0.5;
-			next_pos_x.set(a, static_cast<float>(static_cast<double>(next_pos_x[a]) + nx * along));
-			next_pos_y.set(a, static_cast<float>(static_cast<double>(next_pos_y[a]) + ny * along));
-			next_pos_x.set(b, static_cast<float>(static_cast<double>(next_pos_x[b]) - nx * along));
-			next_pos_y.set(b, static_cast<float>(static_cast<double>(next_pos_y[b]) - ny * along));
+			next_pos_x.set(a, static_cast<double>(next_pos_x[a]) + nx * along);
+			next_pos_y.set(a, static_cast<double>(next_pos_y[a]) + ny * along);
+			next_pos_x.set(b, static_cast<double>(next_pos_x[b]) - nx * along);
+			next_pos_y.set(b, static_cast<double>(next_pos_y[b]) - ny * along);
 		}
 	}
 	Dictionary result;
@@ -1092,13 +1106,13 @@ void CellSpatial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("accumulate_contact_forces", "pos_x", "pos_y", "alive", "radius_scales", "stiffnesses", "cell_radius", "cell_size", "link_a", "link_b", "contact_stiffness", "dt", "link_gap_ratio", "link_length_ratio", "prev_x", "prev_y", "spin", "spin_coupling"),
 			&CellSpatial::accumulate_contact_forces,
 			DEFVAL(1.0), DEFVAL(1.0 / 60.0), DEFVAL(0.4), DEFVAL(0.15),
-			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()),
-			DEFVAL(PackedFloat32Array()), DEFVAL(0.15));
+			DEFVAL(PackedFloat64Array()), DEFVAL(PackedFloat64Array()),
+			DEFVAL(PackedFloat64Array()), DEFVAL(0.15));
 	ClassDB::bind_method(D_METHOD("step_verlet_and_links", "pos_x", "pos_y", "prev_x", "prev_y", "alive", "link_a", "link_b", "link_offsets", "link_counts", "orientations", "local_a", "local_b", "radius_scales", "cell_radius", "gap_ratio", "damping", "constraint_iterations", "stiffness", "harden_gain", "harden_ratio", "velocity_damping", "tear_ratio", "rotation_gain", "rotation_max_step", "impulse_x", "impulse_y", "spin_impulse", "spin", "spin_damping", "vel_x", "vel_y"),
 			&CellSpatial::step_verlet_and_links,
 			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()),
-			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()),
-			DEFVAL(0.96), DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat32Array()));
+			DEFVAL(PackedFloat32Array()), DEFVAL(PackedFloat64Array()),
+			DEFVAL(0.96), DEFVAL(PackedFloat64Array()), DEFVAL(PackedFloat64Array()));
 	ClassDB::bind_method(D_METHOD("sample_fields_nearest", "field_flat", "positions", "resolution", "center", "radius"),
 			&CellSpatial::sample_fields_nearest);
 	ClassDB::bind_method(D_METHOD("derive_link_rest_lengths", "radius_scales", "link_a", "link_b", "link_offsets", "cell_radius", "gap_ratio"),

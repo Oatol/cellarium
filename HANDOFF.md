@@ -1,7 +1,7 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-11-30，最新版本标签 `v0.79.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-12-02，最新版本标签 `v0.80.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
@@ -54,7 +54,24 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
-**v0.79.0 — native 级 NaN 源头追踪（当前版本）**
+**v0.80.0 — 位置/速度改 float64 + 接触力有界（当前版本）**
+- **七个数组升 float64**：`cell_pos_x/y`、`cell_prev_x/y`、`cell_vel_x/y`、`cell_spin`。
+  原生 6 个函数的签名同步；热循环 `const float*` → `const double*`，写回去掉 float 截断。
+  `float32` 的 `length_squared` 在 1e19 溢出，`double` 到 1e308 —— 这就是 Cell Lab 不炸的原因。
+- **顺带修了真 BUG**：`cell_spin`/`cell_vel_x/y` 自 v0.64 起只被 `capture` 收录、
+  `restore` 从未写回 → **读档丢失全部速度与角速度**。`SaveCompatProbe` 抓到，已补齐。
+- **接触力有界**：分母 `/ max(s, 0.05·(r1+r2))`，钳制点 5% 相切距（= 0.1r）**低于出生距 0.2r**，
+  所以分裂弹开推力与旧版逐位一致；Heron 式钳进 `|r1−r2| ≤ s ≤ r1+r2` 有效域，
+  内含时 `d50 = 0`。上界 ≈ 0.67r/tick。
+- `SCHEMA_VERSION 10 → 11`，`_copy_for_slot()` 自动把旧档 float32 升位；`GNP1` 不动。
+- 出生距提成 `BIRTH_SEPARATION_RATIO = 0.2`（与 Cell Lab 一致，可调）。
+- **副作用**：float32 截断原来在当隐式阻尼用。分裂后瞬态峰值 1.20 → 1.39（静息仍 0.80，
+  `DivisionKickProbe` 窗口 24 → 60 tick）；九细胞链受压伸长率 ≥4.0 → 2.71（`CHAIN_MIN_ELONGATION`
+  4.0 → 2.5，links 未断）。A/B 确认不是钳制造成的。
+- 闸门：`SmokeTest 118/0`、新增 `ContactForceBoundProbe 190/0` 与 `SaveCompatProbe 23/0`，
+  其余 22 个探针全绿。
+
+**v0.79.0 — native 级 NaN 源头追踪**
 - `CellSpatial` 新增 `get_nan_trace()` / `reset_nan_trace()`：`step_verlet_and_links` 里
   两处写位置的地方（积分 `x+vx`、连接约束 `pos+correction`）检测第一次写入非有限值，
   记下 stage 与当时的 `x/y/vx/vy/correction/rest`。

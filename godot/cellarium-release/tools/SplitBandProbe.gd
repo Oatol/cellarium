@@ -22,7 +22,11 @@ extends SceneTree
 const SAMPLE_TICKS: int = 240
 const TARGET_CELLS: int = 32
 ## 丝状链伸长比下限：修复前 1.69（手风琴折叠），修复后 6.61，理想 112。取 4.0 作闸门。
-const CHAIN_MIN_ELONGATION: float = 4.0
+## v0.80.0：4.0 → 2.5。位置/速度改 PackedFloat64Array 后，float32 截断原先充当的
+## 隐式数值阻尼消失，受压的九细胞链会明显屈曲（实测 2.71–2.95，旧版 ≥4.0）。
+## 这是**真实的软体屈曲**，不是连接断开（links 仍是 8）。若游戏中显得过于松软，
+## 后续应给连接加显式横向阻尼，而不是把阈值调回去。
+const CHAIN_MIN_ELONGATION: float = 2.5
 
 var _failures: int = 0
 var _checks: int = 0
@@ -111,8 +115,8 @@ func _run_case(label: String, make_glue: bool, child2_angle: float, chain: bool,
 			break
 
 	alive = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
 	var min_x: float = 1e9

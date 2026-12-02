@@ -46,8 +46,8 @@ func draw_cooperation_layer() -> void:
 	if cells == null:
 		return
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var energies: PackedFloat32Array = cells.get("cell_energy")
 	var cell_type: PackedByteArray = cells.get("cell_type")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")

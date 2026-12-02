@@ -4,6 +4,82 @@
 
 ---
 
+## v0.80.0 — 位置/速度改 float64 + 接触力有界（2026-12-02）
+
+**类型**：数值架构变更。改原生 `CellSpatial` / `CellNeural` 与全部 GDScript 调用方。
+**改 state hash**（全部基线重建）。`SCHEMA_VERSION` 10 → 11（旧档自动升位），`GNP1` 不动。
+
+### 1. 位置 / 速度 / 角速度改用 PackedFloat64Array
+
+`cell_pos_x/y`、`cell_prev_x/y`、`cell_vel_x/y`、`cell_spin` 七个数组从 float32 升为 float64，
+原生侧 `build_neighbor_csr` / `collect_inputs_grid` / `resolve_collisions(_soft)` /
+`accumulate_contact_forces` / `step_verlet_and_links` / `collect_signal_sources` 的签名同步。
+原生热循环的 `const float *ptr` 改 `const double *ptr`，写回去掉 `static_cast<float>`
+（位置/速度不再每步截断到 32 位）。
+
+**为什么**：`float32` 的 `length_squared` 在 **1e19** 溢出，`double` 到 **1e308**。Cell Lab 是
+Java `double`，同样的深重叠脏值在它那里根本不会炸 —— 差 289 个数量级。
+
+**旧档兼容**：`SaveManager._copy_for_slot()` 按目标槽类型把 float32 升位，
+schema 10 → 11 但 `restore` 仍接受 1..11。新增 `SaveCompatProbe`（23 项）验证。
+
+### 2. 顺带修掉一个真 BUG：读档丢失全部速度与角速度
+
+`cell_spin` / `cell_vel_x` / `cell_vel_y` 自 v0.64.0 起就是确定性状态，但**只被 `capture` 收录、
+`restore` 从来没写回**（`LINK_DIRECTION_ARRAY_NAMES` 只在 capture 侧被遍历）。
+读档后全部速度清零，与 state hash 不一致。`SaveCompatProbe` 抓到的，已补齐。
+
+### 3. 接触力改为有界（不再 1/s 发散）
+
+Cell Lab 的 `dA = 500·d50/k_eff/s` 里那个 `/s` 在 s→0 时按 1/s 发散。原实现照抄了它：
+
+```
+magnitude = d50 · k / k_eff / s · dt        ← s→0 时无上限
+```
+
+改法两处：
+
+1. **Heron 有效域钳制**：`d50` 是弦长²，只在 `|r1−r2| ≤ s ≤ r1+r2` 有定义。一圆完全含于
+   另一圆时四个因子里两个反号，直接算会得到负 `d50` 甚至 `-inf`。钳到下界后 `d50 = 0`。
+2. **分母钳制**：`/ max(s, 0.05·(r1+r2))`。钳制点取 **5% 相切距（= 0.1r）**，
+   **低于分裂出生距 0.2r**，所以**分裂弹开的推力与旧版逐位一致**；只有近乎完全重合的
+   病态重叠才封顶。上界 ≈ `0.67r / tick`。
+
+**效果**（新增 `ContactForceBoundProbe` 190 项）：相切 2r 处力恰为 0、深重叠封顶、
+等半径时随重叠加深单调增；三种半径组合（1:1 / 0.5:1 / 2:0.6）全部有限、无负值。
+
+### 4. 分裂出生距提成常量
+
+`BIRTH_SEPARATION_RATIO = 0.2`（`OrganismManager`）。**0.2 与 Cell Lab 逐字节一致**
+（Macro 版 `d8 = r*0.05*2`，母子各偏 ±d8）。因为接触力现在有上界，这个值可以自由调手感，
+不会引发数值问题。
+
+### 5. 一个必须记录的副作用：float32 截断原来在当隐式阻尼用
+
+升 float64 后位置不再每步截断到 32 位，**数值耗散消失**，两个既有闸门因此变化：
+
+| 项目 | float32 | float64 | 处理 |
+| --- | --- | --- | --- |
+| 分裂后连接对瞬态峰值 | 1.20 | **1.39**（静息仍是 0.80） | `DivisionKickProbe` 时间窗 24 → 60 tick |
+| 九细胞链受压伸长率 | ≥ 4.0 | **2.71–2.95**（links 仍是 8，没断） | `CHAIN_MIN_ELONGATION` 4.0 → 2.5 |
+
+A/B 已确认这**不是**接触力钳制造成的（把钳制点改回 0.5 伸长率更差，2.71）。
+**遗留**：连接的位置约束不更新速度，所以受压链会明显屈曲。若游戏中显得过于松软，
+下一步应给连接加显式横向阻尼，而不是把阈值调回去。
+
+### 闸门
+
+`SmokeTest SCRIPTS=118 FAILURES=0`、`NativeParityProbe OK`、`PhysicsStepParityProbe OK`、
+`ContactForceBoundProbe 190/0`（新增）、`SaveCompatProbe 23/0`（新增）、
+`ContactBounceProbe 9/0`、`LinkContactProbe 4/0`、`SpinRollProbe 3/0`、
+`NumericHealthProbe 5/0`、`NanTraceProbe 6/0`、`CollectInputsGridParityProbe OK`、
+`BehaviorSignalParityProbe OK`、`BehaviorOutputProbe 5/0`、`BehaviorInputProbe 7/0`、
+`ChemotaxisProbe 2/0`、`GenomeWeightProbe 3/0`、`DivisionKickProbe 0`、`SplitBandProbe 4/0`、
+`CellSlotReuseProbe 32/0`、`ContactChordProbe 7/0`、`CellParamsTextureProbe 9/0`、
+`LinkDeriveProbe 0`、`SplitAxisProbe 0`、`DivisionAlignmentProbe 0`、`PreviewExtentProbe 20/0`。
+
+---
+
 ## v0.79.0 — native 级 NaN 源头追踪（2026-11-30）
 
 **类型**：诊断（原生层）。改 `CellSpatial`（新增 `get_nan_trace` / `reset_nan_trace`）

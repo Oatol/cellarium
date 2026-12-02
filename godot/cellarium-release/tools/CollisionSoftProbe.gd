@@ -57,8 +57,8 @@ func _initialize() -> void:
 
 func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 	var data: Dictionary = _pack(count, pack)
-	var px: PackedFloat32Array = data["pos_x"]
-	var py: PackedFloat32Array = data["pos_y"]
+	var px: PackedFloat64Array = data["pos_x"]
+	var py: PackedFloat64Array = data["pos_y"]
 	var alive: PackedByteArray = data["alive"]
 	var scales: PackedFloat32Array = data["scales"]
 	var stiffs: PackedFloat32Array = data["stiffs"]
@@ -98,8 +98,8 @@ func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 
 	# --- 稳定性：contact 场景连续单轮软弹力，独立重算最大穿透看收敛 ---
 	if tag == "contact":
-		var cur_x: PackedFloat32Array = px
-		var cur_y: PackedFloat32Array = py
+		var cur_x: PackedFloat64Array = px
+		var cur_y: PackedFloat64Array = py
 		var curve: Array[String] = ["%.3f" % _max_pen(cur_x, cur_y, alive, r_eff)]
 		for step in range(10):
 			var r: Dictionary = _spatial.call("resolve_collisions_soft", cur_x, cur_y, alive, scales, stiffs, CELL_RADIUS, cell_size, 1.0, _no_links, _no_links) as Dictionary
@@ -109,8 +109,8 @@ func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 				curve.append("%.3f" % _max_pen(cur_x, cur_y, alive, r_eff))
 		print("COLL_RELAX tag=%s n=%d cs=%.0f max_pen_at_pass=[%s]" % [tag, count, cell_size, ",".join(curve)])
 		# 旧路径对照：一次 6 轮迭代后残余穿透
-		var ox: PackedFloat32Array = px
-		var oy: PackedFloat32Array = py
+		var ox: PackedFloat64Array = px
+		var oy: PackedFloat64Array = py
 		var old_r: Dictionary = _spatial.call("resolve_collisions", ox, oy, alive, scales, stiffs, CELL_RADIUS, old_cs, 6) as Dictionary
 		print("COLL_OLDPEN tag=%s n=%d cs=%.0f old_6iter_max_pen=%.3f" % [
 			tag, count, cell_size, _max_pen(old_r["pos_x"], old_r["pos_y"], alive, r_eff),
@@ -118,7 +118,7 @@ func _run_case(count: int, pack: float, tag: String, cell_size: float) -> void:
 
 
 ## 独立重算最大穿透（O(n²)，只用于探针交叉校验，不进生产）。
-func _max_pen(pos_x: PackedFloat32Array, pos_y: PackedFloat32Array, alive: PackedByteArray, r_eff: float) -> float:
+func _max_pen(pos_x: PackedFloat64Array, pos_y: PackedFloat64Array, alive: PackedByteArray, r_eff: float) -> float:
 	var count: int = pos_x.size()
 	var worst: float = 0.0
 	var contact: float = 2.0 * r_eff
@@ -164,8 +164,8 @@ func _pack(count: int, pack: float) -> Dictionary:
 		row += 1
 	if pts.size() < count:
 		print("COLL_WARN pack_short count=%d got=%d pack=%.2f" % [count, pts.size(), pack])
-	var pos_x: PackedFloat32Array = PackedFloat32Array()
-	var pos_y: PackedFloat32Array = PackedFloat32Array()
+	var pos_x: PackedFloat64Array = PackedFloat64Array()
+	var pos_y: PackedFloat64Array = PackedFloat64Array()
 	var alive: PackedByteArray = PackedByteArray()
 	var scales: PackedFloat32Array = PackedFloat32Array()
 	var stiffs: PackedFloat32Array = PackedFloat32Array()

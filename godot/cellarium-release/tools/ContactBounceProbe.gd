@@ -52,10 +52,10 @@ func _initialize() -> void:
 	for tick in range(TICKS):
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 		environment.call("advance_field_tick")
-		var px: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-		var py: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
-		var prev_x: PackedFloat32Array = cells.get("cell_prev_x") as PackedFloat32Array
-		var prev_y: PackedFloat32Array = cells.get("cell_prev_y") as PackedFloat32Array
+		var px: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+		var py: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
+		var prev_x: PackedFloat64Array = cells.get("cell_prev_x") as PackedFloat64Array
+		var prev_y: PackedFloat64Array = cells.get("cell_prev_y") as PackedFloat64Array
 		var alive: PackedByteArray = cells.get("cell_alive") as PackedByteArray
 		if alive.size() < 2 or alive[0] == 0 or alive[1] == 0:
 			break

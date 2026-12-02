@@ -37,8 +37,8 @@ func draw_cells_layer(cell_radius: float) -> void:
 		return
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	## 按 org_id 分桶，减少颜色状态切换；每细胞 2 个实心圆，去掉 24 段弧。
 	var buckets: Dictionary = {}
 	for cell_index in range(alive.size()):
@@ -63,8 +63,8 @@ func draw_links_layer() -> void:
 	if cells == null:
 		return
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
 	var link_color: Color = Color("#79a89b")

@@ -67,8 +67,8 @@ func _run(soft: bool) -> void:
 		float(stages.get("total", 0.0)), 1000000.0 / maxf(1.0, wall_us_per_tick),
 	])
 	# 稳定性代理：细胞是否飞散/堆死（皿内包围盒）与总能量守恒量级。
-	var px: PackedFloat32Array = cells.get("cell_pos_x")
-	var py: PackedFloat32Array = cells.get("cell_pos_y")
+	var px: PackedFloat64Array = cells.get("cell_pos_x")
+	var py: PackedFloat64Array = cells.get("cell_pos_y")
 	var alive: PackedByteArray = cells.get("cell_alive")
 	var min_r: float = 1.0e9
 	var max_r: float = 0.0
@@ -96,7 +96,7 @@ func _run(soft: bool) -> void:
 
 ## 用固定网格统计真实场景的重叠：返回 [max_pen, mean_pen, pair_count]。
 ## 网格尺寸按最大接触距离推导，保证不漏对（与内核同一判据）。
-func _overlap_stats(pos_x: PackedFloat32Array, pos_y: PackedFloat32Array, alive: PackedByteArray, scales: PackedFloat32Array) -> Array:
+func _overlap_stats(pos_x: PackedFloat64Array, pos_y: PackedFloat64Array, alive: PackedByteArray, scales: PackedFloat32Array) -> Array:
 	var count: int = pos_x.size()
 	var max_scale: float = 0.0
 	for i in range(count):

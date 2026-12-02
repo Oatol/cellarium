@@ -100,10 +100,10 @@ func _rebuild() -> void:
 	if cells == null:
 		return
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var cell_type: PackedByteArray = cells.get("cell_type")
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
 	var energies: PackedFloat32Array = cells.get("cell_energy")
@@ -225,8 +225,8 @@ func _rebuild() -> void:
 static func _build_shared_chords(
 	cells: RefCounted,
 	indices: Array[int],
-	pos_x: PackedFloat32Array,
-	pos_y: PackedFloat32Array,
+	pos_x: PackedFloat64Array,
+	pos_y: PackedFloat64Array,
 	org_ids: PackedInt32Array,
 	link_a: PackedInt32Array,
 	link_b: PackedInt32Array,
@@ -309,8 +309,8 @@ static func _collect_contacts(
 	cells: RefCounted,
 	cell_index: int,
 	buckets: Dictionary,
-	pos_x: PackedFloat32Array,
-	pos_y: PackedFloat32Array,
+	pos_x: PackedFloat64Array,
+	pos_y: PackedFloat64Array,
 	org_ids: PackedInt32Array,
 	link_a: PackedInt32Array,
 	link_b: PackedInt32Array,

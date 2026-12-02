@@ -33,10 +33,10 @@ func _initialize() -> void:
 	for i in range(N):
 		cells.call("append_cell", 0, Vector2.ZERO, 0.2, 0)
 
-	var pos_x: PackedFloat32Array = PackedFloat32Array()
-	var pos_y: PackedFloat32Array = PackedFloat32Array()
-	var prev_x: PackedFloat32Array = PackedFloat32Array()
-	var prev_y: PackedFloat32Array = PackedFloat32Array()
+	var pos_x: PackedFloat64Array = PackedFloat64Array()
+	var pos_y: PackedFloat64Array = PackedFloat64Array()
+	var prev_x: PackedFloat64Array = PackedFloat64Array()
+	var prev_y: PackedFloat64Array = PackedFloat64Array()
 	var alive: PackedByteArray = PackedByteArray()
 	var scales: PackedFloat32Array = PackedFloat32Array()
 	var orientations: PackedFloat32Array = PackedFloat32Array()
@@ -110,10 +110,10 @@ func _initialize() -> void:
 
 	physics_script.call("step", cells, DT, CELL_RADIUS)
 
-	_compare("pos_x", native["pos_x"] as PackedFloat32Array, cells.get("cell_pos_x") as PackedFloat32Array)
-	_compare("pos_y", native["pos_y"] as PackedFloat32Array, cells.get("cell_pos_y") as PackedFloat32Array)
-	_compare("prev_x", native["prev_x"] as PackedFloat32Array, cells.get("cell_prev_x") as PackedFloat32Array)
-	_compare("prev_y", native["prev_y"] as PackedFloat32Array, cells.get("cell_prev_y") as PackedFloat32Array)
+	_compare("pos_x", native["pos_x"] as PackedFloat64Array, cells.get("cell_pos_x") as PackedFloat64Array)
+	_compare("pos_y", native["pos_y"] as PackedFloat64Array, cells.get("cell_pos_y") as PackedFloat64Array)
+	_compare("prev_x", native["prev_x"] as PackedFloat64Array, cells.get("cell_prev_x") as PackedFloat64Array)
+	_compare("prev_y", native["prev_y"] as PackedFloat64Array, cells.get("cell_prev_y") as PackedFloat64Array)
 	_compare("orientation", native["orientation"] as PackedFloat32Array, cells.get("cell_orientation") as PackedFloat32Array)
 	# 内核只报索引、不改连接数组；参考实现会真的删掉断开的连接 —— 比数量即可。
 	# 注意：`cells` 里的连接数组与本地 `link_a` 共享底层缓冲，参考实现删连接后本地数组会
@@ -130,7 +130,9 @@ func _initialize() -> void:
 	print("PHYSICS_STEP_PARITY: %s" % ["OK" if failures == 0 else "FAIL"])
 	quit(0 if failures == 0 else 1)
 
-func _compare(key: String, cpp: PackedFloat32Array, reference: PackedFloat32Array) -> void:
+## v0.80.0：位置/速度是 PackedFloat64Array，朝向仍是 PackedFloat32Array —— 用 Variant
+## 接收两者，按元素逐位比较（两者都支持 `[]` 与 `size()`）。
+func _compare(key: String, cpp: Variant, reference: Variant) -> void:
 	if cpp.size() != reference.size():
 		failures += 1
 		print("PHYSICS_STEP_PARITY: FAIL %s size %d/%d" % [key, cpp.size(), reference.size()])

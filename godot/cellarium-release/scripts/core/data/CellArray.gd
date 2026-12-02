@@ -16,10 +16,10 @@ var max_cell_capacity: int = DEFAULT_MAX_CELL_CAPACITY
 ## 用尾槽换删，语义等价于「容量 = 存活数上限」，因此这里维护空闲栈。
 var free_slots: PackedInt32Array = PackedInt32Array()
 
-var cell_pos_x: PackedFloat32Array = PackedFloat32Array()
-var cell_pos_y: PackedFloat32Array = PackedFloat32Array()
-var cell_prev_x: PackedFloat32Array = PackedFloat32Array()
-var cell_prev_y: PackedFloat32Array = PackedFloat32Array()
+var cell_pos_x: PackedFloat64Array = PackedFloat64Array()
+var cell_pos_y: PackedFloat64Array = PackedFloat64Array()
+var cell_prev_x: PackedFloat64Array = PackedFloat64Array()
+var cell_prev_y: PackedFloat64Array = PackedFloat64Array()
 var cell_energy: PackedFloat32Array = PackedFloat32Array()
 var cell_alive: PackedByteArray = PackedByteArray()
 var cell_type: PackedByteArray = PackedByteArray()
@@ -58,12 +58,12 @@ var cell_orientation: PackedFloat32Array = PackedFloat32Array()
 ## 朝向是「当前角度」（行为转向 + 物理旋转都写它），spin 是「角速度」。
 ## 只有 `cell_link_count == 0` 的细胞积分 spin —— 已连接细胞的朝向由连接端点几何约束，
 ## 再叠一个独立旋转没有物理意义（用户 2026-11-30 决策）。
-var cell_spin: PackedFloat32Array = PackedFloat32Array()
+var cell_spin: PackedFloat64Array = PackedFloat64Array()
 ## v0.64.0：显式平动速度（世界单位 / tick）。旧架构把速度隐式存在 `pos − prev` 里，
 ## 但行为步每 tick 先把 `prev = pos`，于是接触冲量下一 tick 就被清零 —— 没有惯性、
 ## `damping` 失效、挤压传不到邻居。改为显式速度后：行为步只改速度，物理步积分位置。
-var cell_vel_x: PackedFloat32Array = PackedFloat32Array()
-var cell_vel_y: PackedFloat32Array = PackedFloat32Array()
+var cell_vel_x: PackedFloat64Array = PackedFloat64Array()
+var cell_vel_y: PackedFloat64Array = PackedFloat64Array()
 ## v0.55.0：连接改存**两侧各自局部角**（Cell Lab `AdhesinLink.c/.d`）：
 ##   `link_local_a = 建连方向(a→b) − 细胞 a 的朝向`
 ##   `link_local_b = 建连方向(b→a) − 细胞 b 的朝向`

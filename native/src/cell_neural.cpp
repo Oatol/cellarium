@@ -95,8 +95,8 @@ PackedFloat32Array CellNeural::copy_outputs_to_intents(const PackedByteArray &al
 }
 
 Dictionary CellNeural::collect_signal_sources(const PackedByteArray &alive,
-		const PackedFloat32Array &intents, const PackedFloat32Array &pos_x,
-		const PackedFloat32Array &pos_y, double dt) {
+		const PackedFloat32Array &intents, const PackedFloat64Array &pos_x,
+		const PackedFloat64Array &pos_y, double dt) {
 	PackedInt32Array indices;
 	PackedFloat64Array amounts;
 	const int count = alive.size();

@@ -74,15 +74,15 @@ func _initialize() -> void:
 	var reset_ticks: int = 0
 	# v0.70.0：同时跟踪「连续静止」—— 位置几乎不变才算真的卡住，
 	# 单纯停在中心可能只是被四周邻居压出的力学平衡。
-	var previous_x: PackedFloat32Array = PackedFloat32Array()
-	var previous_y: PackedFloat32Array = PackedFloat32Array()
+	var previous_x: PackedFloat64Array = PackedFloat64Array()
+	var previous_y: PackedFloat64Array = PackedFloat64Array()
 	var still_ticks: PackedInt32Array = PackedInt32Array()
 	for tick in range(TICKS):
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 		manager.call("advance_development_tick")
 		environment.call("advance_field_tick")
-		var cur_x: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-		var cur_y: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+		var cur_x: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+		var cur_y: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 		if still_ticks.size() != cur_x.size():
 			still_ticks.resize(cur_x.size())
 			still_ticks.fill(0)
@@ -104,8 +104,8 @@ func _initialize() -> void:
 	# v0.70.0：只统计「在皿内、且不在边界」的静止细胞 —— 贴墙静止是正常物理，
 	# 用户报的 bug 是「中心」卡住，所以要排除边界。
 	var stuck: int = 0
-	var pos_x_now: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-	var pos_y_now: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+	var pos_x_now: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var pos_y_now: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 	# 用户报的是「中心」卡住，所以只统计中心区（< 0.25R）内的静止细胞。
 	# 皿内其他位置的静止多半是密度过高互相锁住，属密度问题不是这个 bug。
 	var centre_radius: float = float(manager.get("dish_radius")) * 0.25
@@ -119,8 +119,8 @@ func _initialize() -> void:
 		stuck += 1
 	var final_non_finite: int = _count_non_finite(cells)
 	pinned_at_center = _count_pinned(cells, float(manager.get("cell_radius")))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 	var alive: PackedByteArray = cells.get("cell_alive") as PackedByteArray
 	var alive_count: int = 0
 	var max_radius: float = 0.0
@@ -148,8 +148,8 @@ func _initialize() -> void:
 	quit(1 if _failures > 0 else 0)
 
 func _count_non_finite(cells: RefCounted) -> int:
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 	var alive: PackedByteArray = cells.get("cell_alive") as PackedByteArray
 	var bad: int = 0
 	for i in range(alive.size()):
@@ -161,10 +161,10 @@ func _count_non_finite(cells: RefCounted) -> int:
 
 ## 「卡在中心」= 位置在中心 1 单位内、且速度几乎为 0。健康的细胞不会恰好停在那里。
 func _count_pinned(cells: RefCounted, cell_radius: float) -> int:
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
-	var vel_x: PackedFloat32Array = cells.get("cell_vel_x") as PackedFloat32Array
-	var vel_y: PackedFloat32Array = cells.get("cell_vel_y") as PackedFloat32Array
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
+	var vel_x: PackedFloat64Array = cells.get("cell_vel_x") as PackedFloat64Array
+	var vel_y: PackedFloat64Array = cells.get("cell_vel_y") as PackedFloat64Array
 	var alive: PackedByteArray = cells.get("cell_alive") as PackedByteArray
 	var pinned: int = 0
 	for i in range(alive.size()):

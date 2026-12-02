@@ -124,8 +124,8 @@ func _ready() -> void:
 	_engine.call("sync_main_state")
 	var cells: RefCounted = mirror_mgr.get("cells") as RefCounted
 	var seq_cells: RefCounted = seq_mgr.get("cells") as RefCounted
-	var px: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-	var spx: PackedFloat32Array = seq_cells.get("cell_pos_x") as PackedFloat32Array
+	var px: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+	var spx: PackedFloat64Array = seq_cells.get("cell_pos_x") as PackedFloat64Array
 	var first_pos_match: bool = px.size() > 0 and spx.size() > 0 and is_equal_approx(px[0], spx[0])
 
 	_push("PROBE_SETUP cells=%d native=%s ticks=%d" % [

@@ -3,6 +3,7 @@
 #include "godot_cpp/classes/ref_counted.hpp"
 #include "godot_cpp/variant/dictionary.hpp"
 #include "godot_cpp/variant/packed_float32_array.hpp"
+#include "godot_cpp/variant/packed_float64_array.hpp"
 #include "godot_cpp/variant/packed_int32_array.hpp"
 #include "godot_cpp/variant/packed_byte_array.hpp"
 #include "godot_cpp/variant/vector2.hpp"
@@ -24,8 +25,8 @@ public:
 	Dictionary get_nan_trace() const;
 	void reset_nan_trace();
 
-	Dictionary build_neighbor_csr(const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+	Dictionary build_neighbor_csr(const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, const PackedByteArray &alive,
 			double cell_size);
 
 	PackedFloat32Array collect_inputs_batch(const PackedFloat32Array &energies,
@@ -41,8 +42,8 @@ public:
 	// v0.60.0: field_baseline / field_scale 把 5 个场通道归一化到网络的 -1..1 输入域。
 	// 场值是物理量（营养浓度、开尔文温度），直接 clamp 会把 273 K 钳成 1.0、把营养钳成常数，
 	// 8 个输入里 5 个因此恒为常数。传空数组时退回旧行为（baseline=0, scale=1）。
-	PackedFloat32Array collect_inputs_grid(const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, const PackedFloat32Array &energies,
+	PackedFloat32Array collect_inputs_grid(const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, const PackedFloat32Array &energies,
 			const PackedByteArray &alive, const PackedByteArray &types,
 			const PackedFloat32Array &fields_flat, const PackedInt32Array &sample_indices,
 			double cell_size, double energy_max,
@@ -50,8 +51,8 @@ public:
 			const PackedFloat32Array &field_scale = PackedFloat32Array());
 
 	// alive added so dead cells are excluded exactly as in GDScript build_collision_pairs_flat.
-	Dictionary resolve_collisions(const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+	Dictionary resolve_collisions(const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, const PackedByteArray &alive,
 			const PackedFloat32Array &radius_scales,
 			const PackedFloat32Array &stiffnesses, double cell_radius,
 			double cell_size, int iterations);
@@ -68,8 +69,8 @@ public:
 	// 10% 的连接被压到静息距 53%，共享弦切到 0.20r 附近（`RATIO p10=0.401`）。
 	// link_gap_ratio / link_length_ratio 必须与 `CellPhysics.LINK_GAP_RATIO` /
 	// `LINK_LENGTH_RATIO` 逐字面量相等，否则 parity 分叉。
-	Dictionary resolve_collisions_soft(const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+	Dictionary resolve_collisions_soft(const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, const PackedByteArray &alive,
 			const PackedFloat32Array &radius_scales,
 			const PackedFloat32Array &stiffnesses, double cell_radius,
 			double cell_size, double softness,
@@ -88,16 +89,16 @@ public:
 	// 接触点的切向相对速度按「滚动无滑」目标 `spin_target = -v_tan / r` 松弛，
 	// 于是被推着走的细胞会滚起来。prev_x/prev_y/spin 传空数组时 spin_impulse 恒为 0，
 	// 退回 v0.63 的纯平移行为。
-	PackedFloat32Array accumulate_contact_forces(const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, const PackedByteArray &alive,
+	PackedFloat32Array accumulate_contact_forces(const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, const PackedByteArray &alive,
 			const PackedFloat32Array &radius_scales,
 			const PackedFloat32Array &stiffnesses, double cell_radius, double cell_size,
 			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 			double contact_stiffness, double dt,
 			double link_gap_ratio = 0.4, double link_length_ratio = 0.15,
-			const PackedFloat32Array &prev_x = PackedFloat32Array(),
-			const PackedFloat32Array &prev_y = PackedFloat32Array(),
-			const PackedFloat32Array &spin = PackedFloat32Array(),
+			const PackedFloat64Array &prev_x = PackedFloat64Array(),
+			const PackedFloat64Array &prev_y = PackedFloat64Array(),
+			const PackedFloat64Array &spin = PackedFloat64Array(),
 			double spin_coupling = 0.15);
 
 	// v0.34.0: exact port of CellPhysics.step() Verlet integration plus
@@ -108,9 +109,9 @@ public:
 	// v0.55.0: Cell Lab 端点模型。连接约束的是「两侧端点重合」而不是中心距：
 	//   endpoint = center + (r - gap*min(r_a,r_b) + offset) 沿 (orientation + local angle)
 	// 局部角建连时写死（AdhesinLink.c/.d），所以细胞转动会带动端点 —— 连接因此约束朝向。
-	Dictionary step_verlet_and_links(const PackedFloat32Array &pos_x,
-			const PackedFloat32Array &pos_y, const PackedFloat32Array &prev_x,
-			const PackedFloat32Array &prev_y, const PackedByteArray &alive,
+	Dictionary step_verlet_and_links(const PackedFloat64Array &pos_x,
+			const PackedFloat64Array &pos_y, const PackedFloat64Array &prev_x,
+			const PackedFloat64Array &prev_y, const PackedByteArray &alive,
 			const PackedInt32Array &link_a, const PackedInt32Array &link_b,
 			const PackedFloat32Array &link_offsets, const PackedByteArray &link_counts,
 			const PackedFloat32Array &orientations,
@@ -123,10 +124,10 @@ public:
 			const PackedFloat32Array &impulse_x = PackedFloat32Array(),
 			const PackedFloat32Array &impulse_y = PackedFloat32Array(),
 			const PackedFloat32Array &spin_impulse = PackedFloat32Array(),
-			const PackedFloat32Array &spin = PackedFloat32Array(),
+			const PackedFloat64Array &spin = PackedFloat64Array(),
 			double spin_damping = 0.96,
-			const PackedFloat32Array &vel_x = PackedFloat32Array(),
-			const PackedFloat32Array &vel_y = PackedFloat32Array());
+			const PackedFloat64Array &vel_x = PackedFloat64Array(),
+			const PackedFloat64Array &vel_y = PackedFloat64Array());
 
 	// v0.52.1: 每 tick 由当前半径派生连接的静止长度。Cell Lab 的静止目标不是常量，
 	// 而是「两侧端点重合」：端点位于中心 + (r − gap_ratio·min(r_a,r_b)) 沿连接方向，

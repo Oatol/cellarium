@@ -49,8 +49,8 @@ func _draw() -> void:
 	if cells == null:
 		return
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var radius: float = float(organism_manager.get("cell_radius"))
 	var radius_scales: PackedFloat32Array = cells.get("cell_radius_scale")
 	var pulse: float = 0.5 + 0.5 * sin(_pulse_phase)

@@ -280,14 +280,14 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 		dt: float, max_speed: float, first: int, last: int,
 		thrust: PackedFloat32Array = PackedFloat32Array()) -> void:
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
-	var vel_x: PackedFloat32Array = cells.get("cell_vel_x")
-	var vel_y: PackedFloat32Array = cells.get("cell_vel_y")
+	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
+	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
 	var use_thrust: bool = thrust.size() >= last * 2
 	for cell_index in range(first, last):
 		if alive[cell_index] == 0:
@@ -349,10 +349,10 @@ static func apply_outputs(cells: RefCounted, outputs: Array[PackedFloat32Array],
 	if dt < 0.0 or outputs.size() != int(cells.call("size")) or max_speed < 0.0:
 		return false
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	for cell_index in range(alive.size()):
@@ -384,14 +384,14 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 	if dt < 0.0:
 		return false
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
-	var prev_x: PackedFloat32Array = cells.get("cell_prev_x")
-	var prev_y: PackedFloat32Array = cells.get("cell_prev_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var prev_x: PackedFloat64Array = cells.get("cell_prev_x")
+	var prev_y: PackedFloat64Array = cells.get("cell_prev_y")
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
-	var vel_x: PackedFloat32Array = cells.get("cell_vel_x")
-	var vel_y: PackedFloat32Array = cells.get("cell_vel_y")
+	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
+	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
 	var count: int = alive.size()
 	var use_thrust: bool = thrust.size() >= count * 2
 	for cell_index in range(count):

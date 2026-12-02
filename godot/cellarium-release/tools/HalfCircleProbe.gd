@@ -49,8 +49,8 @@ func _initialize() -> void:
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 		var current_size: int = int(cells.call("size"))
 		if current_size == 2 and shadow_size == 1:
-			var px: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-			var py: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+			var px: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+			var py: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 			var scales: PackedFloat32Array = cells.get("cell_radius_scale") as PackedFloat32Array
 			var d: float = Vector2(px[1] - px[0], py[1] - py[0]).length()
 			var contact: float = cell_radius * (scales[0] + scales[1])
@@ -60,8 +60,8 @@ func _initialize() -> void:
 				" r0=", snappedf(scales[0], 0.001), " r1=", snappedf(scales[1], 0.001))
 			# 下一 tick 后测量排斥效果
 			manager.call("advance_physics_tick", 1.0 / 60.0)
-			px = cells.get("cell_pos_x") as PackedFloat32Array
-			py = cells.get("cell_pos_y") as PackedFloat32Array
+			px = cells.get("cell_pos_x") as PackedFloat64Array
+			py = cells.get("cell_pos_y") as PackedFloat64Array
 			var d2: float = Vector2(px[1] - px[0], py[1] - py[0]).length()
 			print("HalfCircleProbe NEXT_TICK dist=", snappedf(d2, 0.001),
 				" pushed_apart=", (d2 > d))

@@ -7,8 +7,8 @@ extends RefCounted
 ##   - 主线程每帧在短临界区内把快照写回主场景 CellArray；
 ##   - 主线程不读 worker 正在写的同一数组，避免 COW 竞争撕裂。
 
-var pos_x: PackedFloat32Array = PackedFloat32Array()
-var pos_y: PackedFloat32Array = PackedFloat32Array()
+var pos_x: PackedFloat64Array = PackedFloat64Array()
+var pos_y: PackedFloat64Array = PackedFloat64Array()
 var alive: PackedByteArray = PackedByteArray()
 var cell_type: PackedByteArray = PackedByteArray()
 var cell_count: int = 0

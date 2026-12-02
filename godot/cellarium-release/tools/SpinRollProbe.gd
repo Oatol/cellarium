@@ -44,7 +44,7 @@ func _initialize() -> void:
 		weights[i] = 0.0
 	cells.set("neural_weights", weights)
 	# v0.64.0：显式速度模型 —— 直接写 `cell_vel_y`（旧写法改 prev 会被物理步覆盖）。
-	var vel_y: PackedFloat32Array = cells.get("cell_vel_y") as PackedFloat32Array
+	var vel_y: PackedFloat64Array = cells.get("cell_vel_y") as PackedFloat64Array
 	vel_y[1] = TANGENTIAL_SPEED
 	cells.set("cell_vel_y", vel_y)
 	var orientation_before: float = float((cells.get("cell_orientation") as PackedFloat32Array)[0])
@@ -53,13 +53,13 @@ func _initialize() -> void:
 	for _tick in range(TICKS):
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 		environment.call("advance_field_tick")
-		var spins: PackedFloat32Array = cells.get("cell_spin") as PackedFloat32Array
+		var spins: PackedFloat64Array = cells.get("cell_spin") as PackedFloat64Array
 		if spins.size() >= 2:
 			if absf(spins[0]) > absf(peak_spin_a):
 				peak_spin_a = spins[0]
 			if absf(spins[1]) > absf(peak_spin_b):
 				peak_spin_b = spins[1]
-	var spins_final: PackedFloat32Array = cells.get("cell_spin") as PackedFloat32Array
+	var spins_final: PackedFloat64Array = cells.get("cell_spin") as PackedFloat64Array
 	var orientation_after: float = float((cells.get("cell_orientation") as PackedFloat32Array)[0])
 	print("SPIN_ROLL: spin_a=%.6f spin_b=%.6f peak_a=%.6f peak_b=%.6f" % [
 		spins_final[0], spins_final[1], peak_spin_a, peak_spin_b])

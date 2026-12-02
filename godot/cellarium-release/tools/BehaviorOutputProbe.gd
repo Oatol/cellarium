@@ -125,10 +125,10 @@ func _check_rest() -> void:
 	intents[0 * 6 + 0] = 1.0
 	intents[0 * 6 + 5] = 1.0
 	cells.set("behavior_intents", intents)
-	var before_x: float = float((cells.get("cell_pos_x") as PackedFloat32Array)[0])
+	var before_x: float = float((cells.get("cell_pos_x") as PackedFloat64Array)[0])
 	(load("res://scripts/system/CellBehavior.gd") as Script).call(
 		"apply_cached_intents", cells, TICK_DT, 12.0)
-	var after_x: float = float((cells.get("cell_pos_x") as PackedFloat32Array)[0])
+	var after_x: float = float((cells.get("cell_pos_x") as PackedFloat64Array)[0])
 	print("BEHAVIOR_OUTPUT: rest dx=%.6f" % (after_x - before_x))
 	_check(absf(after_x - before_x) < 0.000001, "rest intent must suppress movement (dx=%.6f)" % (after_x - before_x))
 	manager.free()

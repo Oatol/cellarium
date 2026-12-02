@@ -104,6 +104,10 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/NumericHealthProbe.gd",
 	# v0.79.0：原生 NaN 追踪闸门（写入非有限位置必须被捕获并标记 stage）。
 	"res://tools/NanTraceProbe.gd",
+	# v0.80.0：接触力有界闸门（相切归零、深重叠封顶、等半径单调）。
+	"res://tools/ContactForceBoundProbe.gd",
+	# v0.80.0：旧存档兼容闸门（schema ≤10 的 float32 位置/速度必须能升位恢复）。
+	"res://tools/SaveCompatProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -1500,10 +1504,10 @@ func _check_tool_command_loop() -> bool:
 		instance.queue_free()
 		return false
 	# 皿壁碰撞：把细胞强推到皿外，下一物理 tick 必须投回内壁。
-	var px: PackedFloat32Array = cells.get("cell_pos_x")
-	var py: PackedFloat32Array = cells.get("cell_pos_y")
-	var ppx: PackedFloat32Array = cells.get("cell_prev_x")
-	var ppy: PackedFloat32Array = cells.get("cell_prev_y")
+	var px: PackedFloat64Array = cells.get("cell_pos_x")
+	var py: PackedFloat64Array = cells.get("cell_pos_y")
+	var ppx: PackedFloat64Array = cells.get("cell_prev_x")
+	var ppy: PackedFloat64Array = cells.get("cell_prev_y")
 	px[clamped_index] = dish_center.x + dish_radius + 50.0
 	py[clamped_index] = dish_center.y
 	ppx[clamped_index] = px[clamped_index] - 2.0
@@ -2894,8 +2898,8 @@ func _check_multicellular_cooperation() -> bool:
 	var dish_center: Vector2 = manager.get("dish_center")
 	var dish_radius: float = float(manager.get("dish_radius"))
 	var radius: float = float(manager.get("cell_radius"))
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	pos_x[0] = dish_center.x + dish_radius - radius - 1.0
 	pos_y[0] = dish_center.y
 	cells.set("cell_pos_x", pos_x)
@@ -2919,8 +2923,8 @@ func _check_multicellular_cooperation() -> bool:
 
 func _min_alive_distance(cells: RefCounted) -> float:
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var positions: PackedFloat32Array = cells.get("cell_pos_x")
-	var positions_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var positions: PackedFloat64Array = cells.get("cell_pos_x")
+	var positions_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var minimum: float = INF
 	for a in range(alive.size()):
 		if alive[a] == 0:
@@ -2940,8 +2944,8 @@ func _min_alive_distance(cells: RefCounted) -> float:
 ## 会把合法的嵌入当成缺陷。
 func _min_unlinked_alive_distance(cells: RefCounted) -> float:
 	var alive: PackedByteArray = cells.get("cell_alive")
-	var positions: PackedFloat32Array = cells.get("cell_pos_x")
-	var positions_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var positions: PackedFloat64Array = cells.get("cell_pos_x")
+	var positions_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var link_a: PackedInt32Array = cells.get("link_cell_a")
 	var link_b: PackedInt32Array = cells.get("link_cell_b")
 	var span: int = alive.size()
@@ -4992,8 +4996,8 @@ func _check_v0210_division_doubling_and_split_shape() -> bool:
 			doublings[current_size] = true
 			if current_size == 2:
 				# 出生帧：母子中心距≈0.2r，半径保持母半径（1.0）。
-				var px: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
-				var py: PackedFloat32Array = cells.get("cell_pos_y") as PackedFloat32Array
+				var px: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
+				var py: PackedFloat64Array = cells.get("cell_pos_y") as PackedFloat64Array
 				var scales: PackedFloat32Array = cells.get("cell_radius_scale") as PackedFloat32Array
 				var d: float = Vector2(px[1] - px[0], py[1] - py[0]).length()
 				var contact: float = float(manager.get("cell_radius")) * (scales[0] + scales[1])
@@ -5028,12 +5032,12 @@ func _check_v0210_division_doubling_and_split_shape() -> bool:
 	for tick in range(20):
 		mgr2.call("advance_physics_tick", 1.0 / 60.0)
 		if int(cells2.call("size")) == 2 and born_dist < 0.0:
-			var px2: PackedFloat32Array = cells2.get("cell_pos_x") as PackedFloat32Array
-			var py2: PackedFloat32Array = cells2.get("cell_pos_y") as PackedFloat32Array
+			var px2: PackedFloat64Array = cells2.get("cell_pos_x") as PackedFloat64Array
+			var py2: PackedFloat64Array = cells2.get("cell_pos_y") as PackedFloat64Array
 			born_dist = Vector2(px2[1] - px2[0], py2[1] - py2[0]).length()
 			mgr2.call("advance_physics_tick", 1.0 / 60.0)
-			px2 = cells2.get("cell_pos_x") as PackedFloat32Array
-			py2 = cells2.get("cell_pos_y") as PackedFloat32Array
+			px2 = cells2.get("cell_pos_x") as PackedFloat64Array
+			py2 = cells2.get("cell_pos_y") as PackedFloat64Array
 			var pushed: float = Vector2(px2[1] - px2[0], py2[1] - py2[0]).length()
 			if pushed <= born_dist + 1.0:
 				push_error("SmokeTest: v0.21.0 split pair must be pushed apart next tick")

@@ -23,8 +23,8 @@ static func resolve_predation(cells: RefCounted, physics: Script, transfer_effic
 	var energies: PackedFloat32Array = cells.get("cell_energy")
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var consumed_as_prey: Dictionary = {}
 	## v0.30.0：整 tick 只建一次空间哈希。旧路径在每个捕食者上调用 query_neighbors()，
 	## 后者每次都重建整张哈希，3000 细胞且有大量捕食意图时是模拟侧最大热点之一。

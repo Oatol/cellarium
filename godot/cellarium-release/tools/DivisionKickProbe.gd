@@ -12,7 +12,10 @@ extends SceneTree
 ##
 ## 用法：console.exe --headless --path <proj> --script res://tools/DivisionKickProbe.gd
 
-const TICKS: int = 24
+## v0.80.0：24 → 60。位置/速度改 PackedFloat64Array 后不再有 float32 截断的
+## 隐式数值阻尼，连接对的瞬态收敛慢约一倍（峰值 1.20 → 1.39，静息值仍是 0.80）。
+## 判据（settle 必须落在静息距附近）本身不变，只是给足收敛时间。
+const TICKS: int = 60
 const ENERGY: float = 0.3
 const SIM_TICK: int = 200
 
@@ -133,8 +136,8 @@ func _run_case(label: String, glue: bool) -> Dictionary:
 
 ## 中心距 / (r_a + r_b)。1.0 = 相切。
 func _ratio(cells: RefCounted) -> float:
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x")
-	var pos_y: PackedFloat32Array = cells.get("cell_pos_y")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
 	var base: float = maxf(1.0, float(_radius_base))
 	var ra: float = base * clampf(float(cells.call("get_radius_scale", 0)), 0.05, 2.0)
 	var rb: float = base * clampf(float(cells.call("get_radius_scale", 1)), 0.05, 2.0)

@@ -47,7 +47,7 @@ func _initialize() -> void:
 
 	# 把一个细胞的位置写成 NaN，再跑一 tick —— 积分阶段必须捕获。
 	var cells: RefCounted = manager.get("cells") as RefCounted
-	var pos_x: PackedFloat32Array = cells.get("cell_pos_x") as PackedFloat32Array
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x") as PackedFloat64Array
 	pos_x[0] = NAN
 	cells.set("cell_pos_x", pos_x)
 	manager.call("advance_physics_tick", 1.0 / 60.0)
@@ -59,7 +59,7 @@ func _initialize() -> void:
 	_check(int(trace.get("stage", 0)) == 1, "stage must be 1 (integration) for a NaN position input")
 	_check(int(trace.get("cell", -1)) == 0, "trace must point at the cell whose position was NaN")
 	# 复位必须把它救回来。
-	var after_x: float = float((cells.get("cell_pos_x") as PackedFloat32Array)[0])
+	var after_x: float = float((cells.get("cell_pos_x") as PackedFloat64Array)[0])
 	print("NAN_TRACE: after_reset_x=%s" % str(after_x))
 	_check(is_finite(after_x), "project_to_dish must restore a finite position")
 
