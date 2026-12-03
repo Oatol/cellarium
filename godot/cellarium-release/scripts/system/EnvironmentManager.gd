@@ -24,8 +24,17 @@ const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 ## 光照强度写入场通道 3；DECAY[3]=0，能持续供光合类型使用。
 @export_range(0.0, 2.0, 0.01) var light_intensity: float = 0.6
 ## v0.13.0 Macro 风格空间光照：0=全皿均匀，1=边缘点光，2=中心点光。
-@export_range(0, 2, 1) var light_source_mode: int = 1
-@export_range(0.2, 2.0, 0.01) var light_range: float = 1.25
+## v0.86.0：1（边缘定向）→ 2（中心点光）。
+## 边缘点光的光源在 0.95R 处，皿心到光源恒为 228，光照 = 0.6·(1−228/reach)^3.8。
+## 要让皿心亮于 break-even 0.15 必须 reach > 595（即 range > 1.24），
+## 而那样受光区又几乎覆盖整皿 —— 「光斑小」与「中心有光」在边缘光下不可兼得。
+## 中心点光让亮区居中、边界可见，正好把「位置 = 选择压力」画出来。
+@export_range(0, 2, 1) var light_source_mode: int = 2
+## v0.86.0：1.25 → 0.70。reach = range×皿半径×2（600 → 336），
+## break-even 0.15 对应的受光半径从 183 收到 103，受光面积 48,246 → 17,490（约 1/2.8）。
+## 承载量主要由**受光面积**决定（不是容量上限）：原来受光区几乎覆盖整皿，
+## 所以种群照样能涨到上千；收缩光斑后只有光源一侧一小块能长期存活。
+@export_range(0.2, 2.0, 0.01) var light_range: float = 0.70
 @export_range(0.0, 360.0, 1.0) var light_angle_deg: float = 0.0
 ## v0.82.0：0.55 → 0.70。指数 = 1 + falloff×4，从 3.2 提到 3.8 —— 光照在空间上掉得更快，
 ## 阴影区细胞净增益转负、会饿死，光合类型才真正争夺光照。
