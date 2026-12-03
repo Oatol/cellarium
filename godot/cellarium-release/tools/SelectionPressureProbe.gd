@@ -37,10 +37,12 @@ func _initialize() -> void:
 	genome.call("set_modes", genome_script.call("solo_photo_modes"))
 	for i in range(ZYGOTES):
 		var angle: float = TAU * float(i) / float(ZYGOTES)
-		# 投放点放在受光区附近（光源在边缘，半径 0.95R 处），而不是皿心 ——
-		# 皿心光照只有 ~0.15，低于 break-even 时整群会直接饿死，测不到拥挤。
+		# v0.86.0 起光源是**中心点光**（light_source_mode=2、range 0.70），
+		# 受光半径约 103。v0.85 时是边缘光，投放点放在半径 190 的环上；
+		# 换成中心光后那里已经是暗区，整群会在 1100 tick 内饿死（探针会误报「全灭」）。
+		# 现在按受光半径的 40% 投放，确保起跑点在亮区。
 		manager.call("register_zygote", i + 1, i, -1, genome,
-			Vector2(cos(angle), sin(angle)) * 190.0, 1.0, 0)
+			Vector2(cos(angle), sin(angle)) * 40.0, 1.0, 0)
 	var cells: RefCounted = manager.get("cells") as RefCounted
 	var weights: PackedFloat32Array = cells.get("neural_weights") as PackedFloat32Array
 	for i in range(weights.size()):

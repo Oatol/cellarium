@@ -24,7 +24,14 @@ const PERF_PROBE_SCRIPT: Script = preload("res://scripts/system/PerfProbe.gd")
 const CELL_TYPE_ZYGOTE: int = 0
 const CELL_TYPE_PHOTOCYTE: int = 4
 const CELL_TYPE_NITROCYTE: int = 10
+## v0.88.0：细胞类型功能化（第一切片：营养级）。与原生 `cell_metabolism.cpp`
+## 的常量逐位一致 —— 两条路径必须同式，否则 `NativeParityProbe` 立刻分叉。
 const CELL_TYPE_FLAGELLOCYTE: int = 3
+const CELL_TYPE_PHAGOCYTE: int = 6
+const CELL_TYPE_DEVOROCYTE: int = 7
+const CELL_TYPE_KERATINOCYTE: int = 8
+const PHAGOCYTE_INTAKE_SCALE: float = 1.8
+const DEVOROCYTE_LIGHT_SCALE: float = 0.4
 
 var cells: RefCounted = CELL_ARRAY_SCRIPT.new() as RefCounted
 var organisms: RefCounted = ORGANISM_STORE_SCRIPT.new() as RefCounted
@@ -1141,6 +1148,9 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 		perf_probe.call("end", "metab_env_compute")
 		perf_probe.call("begin", "metab_env_consume")
 		# v0.49.0：只有 ZYGOTE / NITROCYTE 需要真正 consume（结果取决于场内剩余量）。
+		# v0.88.0：吞噬细胞（6）也走营养通道 —— 候选表由原生按同一份类型表给出，
+		# 这里的分派必须与原生 `consume_cells` 的入选条件一一对应，否则
+		# 吞噬细胞会去扣「信号」通道（值恒 0），摄取直接归零。
 		# 候选表由 C++ 给出（升序），M1 全 PHOTOCYTE 时为空，省掉一次全细胞类型扫描。
 		var consume_cells: PackedInt32Array = batch.get("consume_cells", PackedInt32Array()) as PackedInt32Array
 		var consume_amounts: PackedFloat64Array = PackedFloat64Array()
@@ -1149,7 +1159,7 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 			var cell_index: int = consume_cells[order]
 			var request: float = float(food_gains[cell_index])
 			var position: Vector2 = Vector2(positions[cell_index], positions_y[cell_index])
-			if types[cell_index] == CELL_TYPE_ZYGOTE:
+			if types[cell_index] == CELL_TYPE_ZYGOTE or types[cell_index] == CELL_TYPE_PHAGOCYTE:
 				consume_amounts[order] = float(environment_manager.call("consume_nutrient", position, request))
 			else:
 				consume_amounts[order] = float(environment_manager.call("consume_signal", position, request))
@@ -1201,9 +1211,15 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 				food_gain = maxf(0.0, float(field_samples[field_offset + 3])) * photosynthetic_intake_rate * light_factor * dt if has_fields else 0.0
 			elif types[cell_index] == CELL_TYPE_NITROCYTE:
 				food_gain = maxf(0.0, float(field_samples[field_offset + 4])) * chemotrophic_intake_rate * feeding_factor * dt if has_fields else 0.0
+			elif types[cell_index] == CELL_TYPE_PHAGOCYTE:
+				# v0.88.0：吞噬细胞 = 专职腐食，营养场摄取倍率高于受精卵。
+				food_gain = maxf(0.0, float(field_samples[field_offset])) * heterotrophic_intake_rate * PHAGOCYTE_INTAKE_SCALE * feeding_factor * float(respiration.get("efficiency", 0.0)) * dt if has_fields else 0.0
+			elif types[cell_index] == CELL_TYPE_DEVOROCYTE:
+				# v0.88.0：掠食细胞靠光合只能勉强维持，主要能量来自捕食。
+				food_gain = maxf(0.0, float(field_samples[field_offset + 3])) * photosynthetic_intake_rate * DEVOROCYTE_LIGHT_SCALE * light_factor * dt if has_fields else 0.0
 			if food_gain > 0.0:
 				var consumed: float = food_gain
-				if types[cell_index] == CELL_TYPE_ZYGOTE:
+				if types[cell_index] == CELL_TYPE_ZYGOTE or types[cell_index] == CELL_TYPE_PHAGOCYTE:
 					consumed = float(environment_manager.call("consume_nutrient", Vector2(positions[cell_index], positions_y[cell_index]), food_gain))
 				elif types[cell_index] == CELL_TYPE_NITROCYTE:
 					consumed = float(environment_manager.call("consume_signal", Vector2(positions[cell_index], positions_y[cell_index]), food_gain))

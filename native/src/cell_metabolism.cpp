@@ -24,6 +24,15 @@ constexpr double HYPOXIC_AEROBIC_EFFICIENCY = 0.5;
 constexpr int CELL_TYPE_ZYGOTE = 0;
 constexpr int CELL_TYPE_PHOTOCYTE = 4;
 constexpr int CELL_TYPE_NITROCYTE = 10;
+// v0.88.0：把 Cell Lab / Alien 的类型角色落成真实机制（第一切片：营养级）。
+constexpr int CELL_TYPE_FLAGELLOCYTE = 3;   // 鞭毛：无场摄取，靠邻居 transfer_rate 供能
+constexpr int CELL_TYPE_PHAGOCYTE = 6;      // 吞噬：营养场高效摄取（Cell Lab 吃食物颗粒）
+constexpr int CELL_TYPE_DEVOROCYTE = 7;     // 掠食：弱光合 + 主动捕食（Cell Lab devorocyte / Alien Attacker）
+constexpr int CELL_TYPE_KERATINOCYTE = 8;   // 角质：被抽取打折（Cell Lab keratinocyte / Alien Defender）
+// 吞噬细胞的营养摄取倍率（相对受精卵）。Cell Lab 的 phagocyte 是专职摄食类型。
+constexpr double kPhagocyteIntakeScale = 1.8;
+// 掠食细胞的弱光合倍率：Cell Lab 的 DEVOROCYTE 也带 `s.s = true`（能光合），但远弱于 photocyte。
+constexpr double kDevorocyteLightScale = 0.4;
 
 inline double clamp01(double value) {
 	if (value < 0.0) return 0.0;
@@ -159,13 +168,25 @@ Dictionary CellMetabolism::compute_environment_batch(
 		} else if (has_fields && cell_type == CELL_TYPE_NITROCYTE) {
 			food_gain = max0(static_cast<double>(fields_flat[field_offset + 4]))
 					* chemotrophic_intake_rate * feeding_factor * dt;
+		} else if (has_fields && cell_type == CELL_TYPE_PHAGOCYTE) {
+			// v0.88.0：吞噬细胞 = 专职腐食，营养场摄取倍率高于受精卵。
+			food_gain = max0(static_cast<double>(fields_flat[field_offset]))
+					* heterotrophic_intake_rate * kPhagocyteIntakeScale
+					* feeding_factor * resp.efficiency * dt;
+		} else if (has_fields && cell_type == CELL_TYPE_DEVOROCYTE) {
+			// v0.88.0：掠食细胞靠光合只能勉强维持（0.4×），主要能量来自捕食。
+			food_gain = max0(static_cast<double>(fields_flat[field_offset + 3]))
+					* photosynthetic_intake_rate * kDevorocyteLightScale * light_factor * dt;
 		}
+		// FLAGELLOCYTE（3）刻意没有分支：它不摄取任何场，靠连接的能量传输养活
+		// —— 与 Cell Lab 一致（鞭毛细胞不在产能类型里），也是多细胞分工的前提。
 		food_gains.set(cell_index, food_gain);
 		// v0.84.0：光养**不**消耗光照 —— 与 Cell Lab 一致（分析文档 §45：光合分支
 		// 不调用 consume，开销为零）。曾试过自遮蔽，但每 tick 要 8000 次 GDScript
 		// 跨对象调用 + 全通道 duplicate，代价远超收益，已回退。
 		if (food_gain > 0.0
-				&& (cell_type == CELL_TYPE_ZYGOTE || cell_type == CELL_TYPE_NITROCYTE)) {
+				&& (cell_type == CELL_TYPE_ZYGOTE || cell_type == CELL_TYPE_NITROCYTE
+						|| cell_type == CELL_TYPE_PHAGOCYTE)) {
 			consume_cells.push_back(cell_index);
 		}
 

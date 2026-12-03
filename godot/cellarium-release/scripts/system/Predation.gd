@@ -9,6 +9,15 @@ const DEFAULT_ATTACK_THRESHOLD: float = 0.35
 const DEFAULT_REACH: float = 14.0
 const DEFAULT_MAX_DRAIN: float = 0.25
 
+## v0.88.0：类型角色（Cell Lab devorocyte/keratinocyte ↔ Alien Attacker/Defender）。
+## 掠食细胞不需要「神经网络恰好输出攻击意图」就会攻击 —— 这是它的本能，
+## 否则随机权重下捕食几乎不发生，类型就还是装饰。
+const CELL_TYPE_DEVOROCYTE: int = 7
+const CELL_TYPE_KERATINOCYTE: int = 8
+const DEVOROCYTE_ATTACK_FLOOR: float = 0.65
+const DEVOROCYTE_DRAIN_SCALE: float = 2.0
+const KERATINOCYTE_DRAIN_SCALE: float = 0.35
+
 ## 返回捕食事件数组。每个事件：
 ## {predator, prey, prey_org_id, drained, gain, loss_to_detritus, position}
 ## drained = 从猎物抽走的能量；gain = 捕食者获得；loss = 损耗（写回环境/detritus）。
@@ -27,6 +36,7 @@ static func resolve_predation(cells: RefCounted, physics: Script, transfer_effic
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
 	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var types: PackedByteArray = cells.get("cell_type")
 	var consumed_as_prey: Dictionary = {}
 	## v0.30.0：整 tick 只建一次空间哈希。旧路径在每个捕食者上调用 query_neighbors()，
 	## 后者每次都重建整张哈希，3000 细胞且有大量捕食意图时是模拟侧最大热点之一。
@@ -38,6 +48,10 @@ static func resolve_predation(cells: RefCounted, physics: Script, transfer_effic
 		if intent_index < 0 or intent_index >= intents.size():
 			continue
 		var attack: float = float(intents[intent_index])
+		# 掠食细胞有本能攻击下限（不依赖神经权重）。
+		var predator_type: int = int(types[predator]) if predator < types.size() else -1
+		if predator_type == CELL_TYPE_DEVOROCYTE and attack < DEVOROCYTE_ATTACK_FLOOR:
+			attack = DEVOROCYTE_ATTACK_FLOOR
 		if attack < attack_threshold:
 			continue
 		if buckets.is_empty():
@@ -63,6 +77,8 @@ static func resolve_predation(cells: RefCounted, physics: Script, transfer_effic
 		# v0.83.0 / E1：「攻击」放大捕食者抽取上限，「外壳」按猎物个体削减被抽走的量。
 		# 两者都是乘数（≥1.0 / ≤1.0），空数组时恒为 1.0，接线前逐位一致。
 		var drain_cap: float = max_drain
+		if predator_type == CELL_TYPE_DEVOROCYTE:
+			drain_cap *= DEVOROCYTE_DRAIN_SCALE
 		if org_attack.size() > 0:
 			var attack_org: int = int(org_ids[predator])
 			if attack_org >= 0 and attack_org < org_attack.size():
@@ -72,6 +88,9 @@ static func resolve_predation(cells: RefCounted, physics: Script, transfer_effic
 			var shell_org: int = int(org_ids[prey])
 			if shell_org >= 0 and shell_org < org_shell.size():
 				drained *= float(org_shell[shell_org])
+		# 角质细胞的护甲是**类型本身**的，与「外壳」trait 相乘。
+		if prey < types.size() and int(types[prey]) == CELL_TYPE_KERATINOCYTE:
+			drained *= KERATINOCYTE_DRAIN_SCALE
 		if drained <= 0.0:
 			continue
 		var gain: float = drained * efficiency

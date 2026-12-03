@@ -19,6 +19,11 @@ const WEIGHT_COUNT: int = INPUT_COUNT * HIDDEN_COUNT + HIDDEN_COUNT * OUTPUT_COU
 ## 满舵 0.6 rad/s：全速 12 u/s 时转弯半径 20 u，链状群体只会缓慢弯曲，不会各自游成团。
 const TURN_RATE: float = 0.6
 
+## v0.88.0：类型带来的机动性差异（Cell Lab flagellocyte / Alien Muscle）。
+## 鞭毛细胞没有产能，靠连接传输供能 —— 它的回报是推得更快、转得更灵。
+const CELL_TYPE_FLAGELLOCYTE: int = 3
+const FLAGELLOCYTE_SPEED_MULT: float = 1.5
+const FLAGELLOCYTE_TURN_MULT: float = 1.2
 ## v0.51.0：同一群体的推进意图取均值（2 float/细胞：前进、转向）。
 ## 根因证据（SplitBandProbe）：同一条 9 细胞链，`neural_weights` 清零时 span_x=112.0 span_y=0.0
 ## （正好 8×2r 的完美直线），开神经就折成 32.8×19.4 的手风琴。原因是本项目连接是**刚性杆**，
@@ -289,6 +294,7 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
+	var types: PackedByteArray = cells.get("cell_type")
 	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
 	# v0.83.0 / E1：与 apply_cached_intents 同一套 traits 乘数，两条路径必须同式。
 	var org_ids: PackedInt32Array = cells.get("cell_org_id")
@@ -312,12 +318,15 @@ static func apply_outputs_flat_range(cells: RefCounted, outputs: PackedFloat32Ar
 				speed_mult = float(org_speed[org])
 			if use_neural and org >= 0 and org < org_neural.size():
 				neural_mult = float(org_neural[org])
-		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * neural_mult * dt, TAU)
+		var type_turn: float = FLAGELLOCYTE_TURN_MULT if (cell_index < types.size() and int(types[cell_index]) == CELL_TYPE_FLAGELLOCYTE) else 1.0
+		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * neural_mult * type_turn * dt, TAU)
 		orientations[cell_index] = orientation
 		# v0.63.0：输出[5]（静止）抑制位移。只 clamp 到 0..1 —— 负值视为「不静止」，
 		# 与 Cell Lab 的「负信号 = 反向」不同，静止没有反向语义。
 		var rest: float = clampf(outputs[start + 5], 0.0, 1.0)
-		var speed: float = forward * max_speed * speed_mult * dt * (1.0 - rest)
+		var cell_type_id: int = int(types[cell_index]) if cell_index < types.size() else -1
+		var type_speed: float = FLAGELLOCYTE_SPEED_MULT if cell_type_id == CELL_TYPE_FLAGELLOCYTE else 1.0
+		var speed: float = forward * max_speed * speed_mult * type_speed * dt * (1.0 - rest)
 		var target: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
 		# v0.64.0：只改速度，位置由物理步积分（`pos += vel`）。旧写法直接改 pos
 		# 并把 prev 设成 pos，导致速度每 tick 被清零。
@@ -412,6 +421,7 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 	var intents: PackedFloat32Array = cells.get("behavior_intents")
 	var orientations: PackedFloat32Array = cells.get("cell_orientation")
 	var vel_x: PackedFloat64Array = cells.get("cell_vel_x")
+	var types: PackedByteArray = cells.get("cell_type")
 	var vel_y: PackedFloat64Array = cells.get("cell_vel_y")
 	# v0.83.0 / E1：traits 的「速度」与「神经」按**个体**索引传入（与 thrust 同一模式）。
 	# 空数组 = 全部 1.0，接线前行为逐位不变。
@@ -438,14 +448,17 @@ static func apply_cached_intents(cells: RefCounted, dt: float, max_speed: float 
 				speed_mult = float(org_speed[org])
 			if use_neural and org >= 0 and org < org_neural.size():
 				neural_mult = float(org_neural[org])
-		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * neural_mult * dt, TAU)
+		var type_turn: float = FLAGELLOCYTE_TURN_MULT if (cell_index < types.size() and int(types[cell_index]) == CELL_TYPE_FLAGELLOCYTE) else 1.0
+		var orientation: float = fposmod(float(orientations[cell_index]) + steer * TURN_RATE * neural_mult * type_turn * dt, TAU)
 		orientations[cell_index] = orientation
 		# v0.63.0：输出[5]（静止）抑制位移。原生路径的 intents 由 `copy_outputs_to_intents`
 		# 写入，位移仍在这里执行 —— 两条路径必须同式，否则 NativeParityProbe 会分叉。
 		var rest: float = 0.0
 		if start + 5 < intents.size():
 			rest = clampf(intents[start + 5], 0.0, 1.0)
-		var speed: float = forward * max_speed * speed_mult * dt * (1.0 - rest)
+		var cell_type_id: int = int(types[cell_index]) if cell_index < types.size() else -1
+		var type_speed: float = FLAGELLOCYTE_SPEED_MULT if cell_type_id == CELL_TYPE_FLAGELLOCYTE else 1.0
+		var speed: float = forward * max_speed * speed_mult * type_speed * dt * (1.0 - rest)
 		var target: Vector2 = Vector2.RIGHT.rotated(orientation) * speed
 		var accel: float = clampf(ACCEL_RESPONSE * neural_mult, 0.0, 1.0)
 		vel_x[cell_index] = float(vel_x[cell_index]) + (target.x - float(vel_x[cell_index])) * accel

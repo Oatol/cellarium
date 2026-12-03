@@ -116,6 +116,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/MorphologyProbe.gd",
 	# v0.83.0：traits 8 项必须有可测影响（E1）。
 	"res://tools/TraitEffectProbe.gd",
+	# v0.88.0：细胞类型必须有真实功能差异（营养级 / 护甲 / 机动）。
+	"res://tools/CellTypeProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",

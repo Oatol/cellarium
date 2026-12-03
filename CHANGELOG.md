@@ -4,6 +4,61 @@
 
 ---
 
+## v0.88.0 — 细胞类型功能化（第一切片：营养级）（2026-12-03）
+
+**类型**：玩法机制。改原生 `cell_metabolism.cpp`、`OrganismManager` / `Predation` /
+`CellBehavior`。**改 state hash**（新增类型分支），`GNP1` 不动。
+
+### 问题
+
+`CellVisualCatalog` 里有 18 种 Cell Lab 类型，但**只有 3 种有代谢**（0 受精卵 / 4 光合 /
+10 硝化），其余全是装饰 —— 玩家说的「其他类型没有实际区别」就是这个。
+
+### 参考口径
+
+- **Cell Lab**：`zygote` 异养、`photocyte` 光合、`phagocyte` 吃食物颗粒、
+  `devorocyte` 吞噬细胞、`keratinocyte` 角质护甲、`flagellocyte` 鞭毛（不产能）。
+  反编译注释里 `PHAGOCYTE/PHOTOCYTE/DEVOROCYTE/GLUEOCYTE` 的 `s.s = true`（能光合），
+  所以掠食细胞给了**弱光合**而不是完全断粮。
+- **Alien**：`Attacker` 主动攻击、`Defender` 防御、`Muscle` 运动、`Depot` 储能。
+  Alien 没有光场，能量来自可消耗实体 `SolidDesc { energy }`。
+
+### 本版落地（4 个类型）
+
+| id | 类型 | 机制 | 实测（`CellTypeProbe`） |
+| --- | --- | --- | --- |
+| 6 | 吞噬 phagocyte | 营养场摄取 ×**1.8**（专职腐食） | 0.00075 vs 受精卵 0.000417 |
+| 7 | 掠食 devorocyte | 弱光合 ×**0.4** + **本能攻击**（意图下限 0.65）+ 抽取上限 ×**2** | 光合 0.00032；无意图也能抽走 0.065 |
+| 8 | 角质 keratinocyte | 被抽取 ×**0.35**（类型自带护甲，与「外壳」trait 相乘） | 0.02275 vs 普通猎物 0.065 |
+| 3 | 鞭毛 flagellocyte | 不摄取任何场；推进 ×**1.5**、转向 ×**1.2** | 速度 0.030 → 0.045 |
+
+**掠食细胞的「本能攻击」是关键**：`Predation` 原本只看神经输出的攻击意图，
+随机权重下几乎不触发，捕食等于不存在。现在 type 7 的意图有 0.65 下限，
+捕食变成**类型属性**而不是「碰巧神经网络想攻击」。
+
+**鞭毛细胞刻意没有代谢分支**：它靠连接的能量传输（mode 的 `transfer_rate`）养活，
+与 Cell Lab 一致，也是多细胞分工（光合供能 + 鞭毛机动）的前提。
+
+### 一个必须记录的坑
+
+原生给出 `consume_cells` 候选表后，GDScript 侧的分派是
+`if type == ZYGOTE: consume_nutrient else: consume_signal`。加了 phagocyte 却没同步
+这处分派时，吞噬细胞会去扣**信号通道**（值恒 0）→ 摄取直接归零（实测 phago=0.000000）。
+**原生入选条件与 GDScript 分派必须一一对应。**
+
+### 闸门
+
+- 新增 `tools/CellTypeProbe.gd`（10 项）：四种类型的摄取/捕食/护甲/速度逐一 A/B。
+- `SmokeTest SCRIPTS=123 FAILURES=0`、`NativeParityProbe OK`、`PhysicsStepParityProbe OK`。
+
+### 还没做的类型（下一批）
+
+`lipocyte` 储能（要每细胞能量上限）、`myocyte` 收缩、`senseocyte` 感知、
+`luminocyte` 发光、`virocyte` 感染、`glueocyte` 黏附 —— 分别对应 Alien 的
+Depot / Muscle / Sensor / Generator / Injector / Reconnector。
+
+---
+
 ## v0.87.0 — 背景改白底（2026-12-03）
 
 **类型**：纯呈现改动。改 `project.godot` 清屏色、`DishLayer.gd`、`main.tscn` 三个浮层标签、
