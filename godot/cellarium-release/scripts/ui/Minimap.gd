@@ -1,0 +1,164 @@
+extends PanelContainer
+## v0.91.0：小地图（沙盒悬浮窗）。
+##
+## 之前 `UI/Minimap` 只是个空 PanelContainer，只有 `PanelChrome` 给的标题栏。
+## 现在真接细胞数据：画皿 + 光斑 + 细胞散点 + 当前视野框，并支持
+##   · 点击跳转（相机中心移到点击处）
+##   · 滚轮缩放（走 `CameraController.zoom_at`，沿用它的 min/max 钳制）
+##   · 拖动 / 关闭（由 `PanelChrome` 的标题栏负责，本脚本不重复实现）
+##
+## 纯视图：不写模拟状态、不进 hash。重绘按帧节流（默认 10 帧一次），
+## 8000 细胞也不会成为渲染热点。
+
+const CELL_VISUAL_SCRIPT: Script = preload("res://scripts/rendering/CellVisualCatalog.gd")
+
+@export var organism_manager_path: NodePath = ^"../Simulation/OrganismManager"
+@export var environment_path: NodePath = ^"../Simulation/EnvironmentManager"
+@export var camera_path: NodePath = ^"../Camera2D"
+## 重绘间隔（帧）。60fps 下 10 帧 ≈ 6 Hz，足够看清种群轮廓。
+@export var redraw_interval: int = 10
+## 最多画多少个点。超过就按步长抽样，避免上千次 draw_circle。
+@export var max_dots: int = 2400
+
+var organism_manager: Node = null
+var environment_manager: Node = null
+var camera: Node = null
+
+var _canvas: Control = null
+var _frames: int = 0
+var _dish_center: Vector2 = Vector2(250, 250)
+var _dish_radius: float = 240.0
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(196, 240)
+	organism_manager = get_node_or_null(organism_manager_path)
+	environment_manager = get_node_or_null(environment_path)
+	camera = get_node_or_null(camera_path)
+	_resolve_dish()
+	_canvas = Control.new()
+	_canvas.name = "MapCanvas"
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_canvas.custom_minimum_size = Vector2(180, 180)
+	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+	_canvas.draw.connect(_on_draw)
+	_canvas.gui_input.connect(_on_canvas_input)
+	# PanelChrome 在 GameHUD._ready 里先装（HUD 在场景里排在小地图前面），
+	# 所以这里优先挂到 ChromeRoot 的 VBox 里，排在标题栏下面。
+	var host: Node = get_node_or_null("ChromeRoot")
+	if host == null:
+		host = self
+	host.add_child(_canvas)
+
+func _resolve_dish() -> void:
+	if camera != null:
+		_dish_center = camera.get("dish_center") as Vector2
+		_dish_radius = float(camera.get("dish_radius"))
+	elif environment_manager != null:
+		_dish_center = environment_manager.get("dish_center") as Vector2
+		_dish_radius = float(environment_manager.get("dish_radius"))
+
+func _process(_delta: float) -> void:
+	if not is_visible_in_tree() or _canvas == null:
+		return
+	_frames += 1
+	if _frames % maxi(1, redraw_interval) == 0:
+		_canvas.queue_redraw()
+
+func _on_draw() -> void:
+	var size_value: Vector2 = _canvas.size
+	if size_value.x < 4.0 or size_value.y < 4.0:
+		return
+	var center: Vector2 = size_value * 0.5
+	var radius: float = minf(size_value.x, size_value.y) * 0.5 - 4.0
+	if radius <= 1.0:
+		return
+	# 皿底 + 边界
+	_canvas.draw_circle(center, radius, Color("#0a1512"))
+	_canvas.draw_arc(center, radius, 0.0, TAU, 64, Color("#27403a"), 1.5, true)
+	# 视野框（先画，压在细胞下面会看不清，这里放最底）
+	var view_rect: Rect2 = _view_rect(center, radius)
+	_canvas.draw_rect(view_rect, Color(0.36, 0.88, 0.75, 0.07), true)
+	_canvas.draw_rect(view_rect, Color("#5ce0c0"), false, 1.0)
+	_draw_cells(center, radius)
+
+func _draw_cells(center: Vector2, radius: float) -> void:
+	if organism_manager == null:
+		return
+	var cells: RefCounted = organism_manager.get("cells") as RefCounted
+	if cells == null:
+		return
+	var alive: PackedByteArray = cells.get("cell_alive")
+	var pos_x: PackedFloat64Array = cells.get("cell_pos_x")
+	var pos_y: PackedFloat64Array = cells.get("cell_pos_y")
+	var types: PackedByteArray = cells.get("cell_type")
+	var count: int = mini(alive.size(), mini(pos_x.size(), pos_y.size()))
+	if count <= 0:
+		return
+	var scale: float = radius / maxf(1.0, _dish_radius)
+	var stride: int = maxi(1, int(ceil(float(count) / float(maxi(1, max_dots)))))
+	var dot_radius: float = 1.4 if stride == 1 else 1.0
+	var index: int = 0
+	while index < count:
+		if alive[index] != 0:
+			var local: Vector2 = (Vector2(pos_x[index], pos_y[index]) - _dish_center) * scale
+			if local.length_squared() <= radius * radius:
+				var type_id: int = int(types[index]) if index < types.size() else 0
+				var color: Color = CELL_VISUAL_SCRIPT.call("role_color", type_id) as Color
+				_canvas.draw_circle(center + local, dot_radius, Color(color.r, color.g, color.b, 0.85))
+		index += stride
+
+## 当前视野在皿内的矩形（画布坐标）。zoom 越大框越小。
+func _view_rect(center: Vector2, radius: float) -> Rect2:
+	if camera == null:
+		return Rect2(center - Vector2(radius, radius) * 0.5, Vector2(radius, radius))
+	var viewport: Viewport = get_viewport()
+	var view_size: Vector2 = Vector2(1280, 720) if viewport == null else viewport.get_visible_rect().size
+	var zoom_value: float = maxf(0.0001, float((camera.get("zoom") as Vector2).x))
+	var half_world: Vector2 = view_size * 0.5 / zoom_value
+	var scale: float = radius / maxf(1.0, _dish_radius)
+	var camera_center: Vector2 = camera.get("position") as Vector2
+	var rect_center: Vector2 = center + (camera_center - _dish_center) * scale
+	var rect_size: Vector2 = half_world * 2.0 * scale
+	rect_size = Vector2(minf(rect_size.x, radius * 2.0), minf(rect_size.y, radius * 2.0))
+	return Rect2(rect_center - rect_size * 0.5, rect_size)
+
+func _on_canvas_input(event: InputEvent) -> void:
+	if _canvas == null:
+		return
+	var size_value: Vector2 = _canvas.size
+	var center: Vector2 = size_value * 0.5
+	var radius: float = minf(size_value.x, size_value.y) * 0.5 - 4.0
+	if radius <= 1.0:
+		return
+	if event is InputEventMouseButton:
+		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
+		if not mouse_button.pressed:
+			return
+		if mouse_button.button_index == MOUSE_BUTTON_LEFT:
+			# 点击跳转：把画布坐标换算成世界坐标，钳在皿内。
+			var local: Vector2 = (mouse_button.position - center) / radius
+			if local.length() > 1.0:
+				local = local.normalized()
+			if camera != null:
+				camera.set("position", _dish_center + local * _dish_radius)
+				if camera.has_method("_clamp_position"):
+					camera.call("_clamp_position")
+				if camera.has_signal("view_changed"):
+					camera.emit_signal("view_changed", (camera.get("zoom") as Vector2).x, camera.get("position"))
+			_canvas.queue_redraw()
+			_canvas.accept_event()
+		elif mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom(1.12)
+			_canvas.accept_event()
+		elif mouse_button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom(1.0 / 1.12)
+			_canvas.accept_event()
+
+func _zoom(factor: float) -> void:
+	if camera == null or not camera.has_method("zoom_at"):
+		return
+	var viewport: Viewport = get_viewport()
+	var screen_center: Vector2 = Vector2(640, 360) if viewport == null else viewport.get_visible_rect().size * 0.5
+	camera.call("zoom_at", screen_center, factor)
+	_canvas.queue_redraw()

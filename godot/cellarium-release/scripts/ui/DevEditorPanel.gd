@@ -390,20 +390,18 @@ func _refresh_issues() -> void:
 
 func _build_left_panel() -> Control:
 	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(280, 0)
+	# v0.91.0：左栏只放模式槽/基因槽/程序，不再放预览与神经图，收窄到 232。
+	panel.custom_minimum_size = Vector2(232, 0)
 	var margin: MarginContainer = MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 8)
 	margin.add_theme_constant_override("margin_top", 6)
 	margin.add_theme_constant_override("margin_right", 8)
 	margin.add_theme_constant_override("margin_bottom", 6)
 	var box: VBoxContainer = VBoxContainer.new()
+	# v0.91.0：模式槽放最上 —— 切换模式是最频繁的操作。
+	box.add_child(_make_section_title("MODE · 模式槽（点击预览细胞也可跳转）"))
+	box.add_child(_build_mode_bar())
 	box.add_child(_build_template_and_check())
-	box.add_child(_make_section_title("GENOME PREVIEW · 发育预览"))
-	_genome_preview = (GENOME_PREVIEW_SCENE as PackedScene).instantiate()
-	_genome_preview.name = "GenomePreview"
-	if _genome_preview.has_signal("mode_selected") and not _genome_preview.is_connected("mode_selected", Callable(self, "_on_preview_mode_selected")):
-		_genome_preview.connect("mode_selected", Callable(self, "_on_preview_mode_selected"))
-	box.add_child(_genome_preview)
 	box.add_child(_make_section_title("GENE SLOTS · 40 槽（前 8 槽 = GNP1 八性状）"))
 	box.add_child(_build_gene_slots())
 	box.add_child(_make_section_title("DEV · 分化程序 / 指令序列"))
@@ -447,11 +445,29 @@ func _build_left_panel() -> Control:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 10)
 	box.add_child(note)
-	box.add_child(_build_neural_section())
 
 	# v0.82.1：左栏/中栏原先没有滚动容器，内容高度会把整个面板撑到超出窗口
 	# （窗口 1080×700 时面板被顶到 y<0，标题栏与关闭按钮直接看不见）。
 	# 照右栏的做法包一层 ScrollContainer：内容在栏内滚动，面板本身跟随窗口。
+	box.add_child(_make_section_title("PARAM · GNP1 八性状"))
+
+	var legacy_params: VBoxContainer = VBoxContainer.new()
+	legacy_params.name = "LegacyInstructionParams"
+	_param_opcode = OptionButton.new()
+	for name_value in OPCODE_NAMES:
+		_param_opcode.add_item(name_value)
+	_param_opcode.item_selected.connect(_on_opcode_changed)
+	legacy_params.add_child(_param_opcode)
+	_param_hint = Label.new()
+	_param_hint.add_theme_font_size_override("font_size", 10)
+	legacy_params.add_child(_param_hint)
+	_param_a = _make_operand_spin("a", 255)
+	_param_b = _make_operand_spin("b", 255)
+	_param_c = _make_operand_spin("c", 1023)
+	legacy_params.add_child(_labeled_spin("a", _param_a))
+	legacy_params.add_child(_labeled_spin("b", _param_b))
+	legacy_params.add_child(_labeled_spin("c", _param_c))
+	box.add_child(legacy_params)
 	var scroll: ScrollContainer = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -469,6 +485,10 @@ func _build_neural_section() -> Control:
 	box.add_child(_make_section_title("神经权重（10 → 4 → 6）"))
 	var graph_script: Script = load("res://scripts/ui/NeuralGraphView.gd") as Script
 	_neural_graph = graph_script.new() as Control
+	# v0.91.0：设计稿定的是 700×400。给最小高度，宽度随中栏；窗口够大时按比例放大。
+	_neural_graph.custom_minimum_size = Vector2(0, 320)
+	_neural_graph.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_neural_graph.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_neural_graph.connect("node_selected", Callable(self, "_on_neural_node_selected"))
 	box.add_child(_neural_graph)
 	_neural_hint = Label.new()
@@ -635,47 +655,15 @@ func _build_center_panel() -> Control:
 	margin.add_theme_constant_override("margin_right", 8)
 	margin.add_theme_constant_override("margin_bottom", 6)
 	var box: VBoxContainer = VBoxContainer.new()
-	box.add_child(_make_section_title("PARAM · GNP1 八性状"))
-
-	var legacy_params: VBoxContainer = VBoxContainer.new()
-	legacy_params.name = "LegacyInstructionParams"
-	_param_opcode = OptionButton.new()
-	for name_value in OPCODE_NAMES:
-		_param_opcode.add_item(name_value)
-	_param_opcode.item_selected.connect(_on_opcode_changed)
-	legacy_params.add_child(_param_opcode)
-	_param_hint = Label.new()
-	_param_hint.add_theme_font_size_override("font_size", 10)
-	legacy_params.add_child(_param_hint)
-	_param_a = _make_operand_spin("a", 255)
-	_param_b = _make_operand_spin("b", 255)
-	_param_c = _make_operand_spin("c", 1023)
-	legacy_params.add_child(_labeled_spin("a", _param_a))
-	legacy_params.add_child(_labeled_spin("b", _param_b))
-	legacy_params.add_child(_labeled_spin("c", _param_c))
-	box.add_child(legacy_params)
-
-	box.add_child(_make_section_title("GNP1 八性状（染色体组型）"))
-	for i in range(TRAITS.size()):
-		var row: HBoxContainer = HBoxContainer.new()
-		var label: Label = Label.new()
-		label.text = TRAITS[i]
-		label.custom_minimum_size = Vector2(64, 0)
-		var slider: HSlider = HSlider.new()
-		slider.min_value = 0.0
-		slider.max_value = 255.0
-		slider.step = 1.0
-		slider.custom_minimum_size = Vector2(180, 0)
-		slider.value_changed.connect(_on_trait_changed.bind(i))
-		var value_label: Label = Label.new()
-		value_label.custom_minimum_size = Vector2(36, 0)
-		row.add_child(label)
-		row.add_child(slider)
-		row.add_child(value_label)
-		box.add_child(row)
-		_trait_sliders.append(slider)
-		_trait_labels.append(value_label)
-
+	box.add_child(_make_section_title("GENOME PREVIEW · 发育预览"))
+	_genome_preview = (GENOME_PREVIEW_SCENE as PackedScene).instantiate()
+	_genome_preview.name = "GenomePreview"
+	if _genome_preview.has_signal("mode_selected") and not _genome_preview.is_connected("mode_selected", Callable(self, "_on_preview_mode_selected")):
+		_genome_preview.connect("mode_selected", Callable(self, "_on_preview_mode_selected"))
+	# v0.91.0：预览固定 300 高，占据中栏上半；下半留给神经权重。
+	_genome_preview.custom_minimum_size = Vector2(0, 280)
+	box.add_child(_genome_preview)
+	box.add_child(_build_neural_section())
 	# v0.82.1：左栏/中栏原先没有滚动容器，内容高度会把整个面板撑到超出窗口
 	# （窗口 1080×700 时面板被顶到 y<0，标题栏与关闭按钮直接看不见）。
 	# 照右栏的做法包一层 ScrollContainer：内容在栏内滚动，面板本身跟随窗口。
@@ -709,7 +697,8 @@ func _labeled_spin(label_text: String, spin: SpinBox) -> HBoxContainer:
 
 func _build_right_panel() -> Control:
 	var panel: PanelContainer = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(340, 0)
+	# v0.91.0：右栏接管八性状 + 全部模式参数。
+	panel.custom_minimum_size = Vector2(348, 0)
 	var margin: MarginContainer = MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 8)
 	margin.add_theme_constant_override("margin_top", 6)
@@ -719,15 +708,33 @@ func _build_right_panel() -> Control:
 	scroll.name = "MacroReferenceScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var box: VBoxContainer = VBoxContainer.new()
+	box.add_child(_make_section_title("GNP1 八性状（染色体组型）"))
+	for i in range(TRAITS.size()):
+		var row: HBoxContainer = HBoxContainer.new()
+		var label: Label = Label.new()
+		label.text = TRAITS[i]
+		label.custom_minimum_size = Vector2(64, 0)
+		var slider: HSlider = HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 255.0
+		slider.step = 1.0
+		slider.custom_minimum_size = Vector2(180, 0)
+		slider.value_changed.connect(_on_trait_changed.bind(i))
+		var value_label: Label = Label.new()
+		value_label.custom_minimum_size = Vector2(36, 0)
+		row.add_child(label)
+		row.add_child(slider)
+		row.add_child(value_label)
+		box.add_child(row)
+		_trait_sliders.append(slider)
+		_trait_labels.append(value_label)
+
 	box.add_child(_make_section_title("MACRO DRAFT · 发育字段草案（不写 GNP1）"))
 	var note: Label = Label.new()
 	note.text = "以下控件对应 Cell Lab Macro 的 Gene 字段与子代设置；当前仅存本页草案，Apply 不会写入冻结 GNP1 或确定性 hash。"
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_size_override("font_size", 10)
 	box.add_child(note)
-
-	box.add_child(_make_section_title("MODE · 模式槽（点击预览细胞也可跳转）"))
-	box.add_child(_build_mode_bar())
 
 	box.add_child(_make_section_title("SCALE · 个体规模 / 谱系限制（v0.18.0）"))
 	box.add_child(_make_macro_slider("max_cells_per_organism", "个体最大细胞数", -1.0, 64.0, 1.0,

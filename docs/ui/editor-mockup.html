@@ -1,0 +1,1081 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cellarium · UI 重设计原型</title>
+<style>
+:root{
+  --bg:#060c0b; --panel:#0c1513; --panel2:#101b18; --panel3:#16241f;
+  --line:#1d2f2a; --line2:#27403a; --text:#dbe9e5; --dim:#7b918c; --dim2:#556863;
+  --accent:#5ce0c0; --accent-dim:#2f7f6d; --warn:#f0b45c; --danger:#e8697a; --violet:#9d8bf0;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg); color:var(--text);
+  font:13px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  overflow:hidden;
+}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:16px;background:transparent;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:3px;background:#22332e;border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;margin-top:-4px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px #0c1513}
+input[type=range]::-moz-range-track{height:3px;background:#22332e;border-radius:2px}
+input[type=range]::-moz-range-thumb{width:11px;height:11px;border:none;border-radius:50%;background:var(--accent)}
+
+/* ── 框架 ── */
+.app{height:100vh;display:flex;flex-direction:column}
+.topbar{
+  height:46px;flex:none;display:flex;align-items:center;gap:18px;padding:0 14px;
+  background:linear-gradient(#0f1a17,#0a1211);border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:baseline;gap:8px;letter-spacing:.5px}
+.brand b{font-weight:600;font-size:14px}
+.brand span{font:11px var(--mono);color:var(--dim2)}
+.tabs{display:flex;gap:2px;margin-left:8px}
+.tab{
+  padding:6px 14px;border-radius:6px 6px 0 0;color:var(--dim);font-size:12.5px;
+  border:1px solid transparent;border-bottom:none;position:relative;top:1px;
+}
+.tab:hover{color:var(--text);background:#0e1917}
+.tab.on{color:var(--accent);background:var(--panel);border-color:var(--line);border-bottom-color:var(--panel)}
+.topmeta{margin-left:auto;display:flex;align-items:center;gap:16px;font:11.5px var(--mono);color:var(--dim)}
+.topmeta b{color:var(--text);font-weight:500}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--accent);display:inline-block;margin-right:6px;box-shadow:0 0 8px var(--accent)}
+.close{width:30px;height:26px;border:1px solid var(--line);border-radius:5px;color:var(--dim);font-size:15px;line-height:1}
+.close:hover{color:var(--danger);border-color:#4a2530}
+
+.view{flex:1;min-height:0;display:none}
+.view.on{display:grid}
+#view-editor{grid-template-columns:196px minmax(0,1fr) 356px}
+#view-dish,#view-substrate{grid-template-columns:minmax(0,1fr) 420px}
+#view-library{grid-template-columns:1fr}
+
+/* ── 通用块 ── */
+.pane{min-height:0;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line)}
+.pane:last-child{border-right:none}
+.pane-h{
+  flex:none;height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;
+  font:11px var(--mono);letter-spacing:.9px;color:var(--dim2);text-transform:uppercase;
+  border-bottom:1px solid var(--line);background:#0a1210;
+}
+.pane-h .tag{margin-left:auto;color:var(--dim2);letter-spacing:0;text-transform:none}
+.scroll{overflow:auto;min-height:0;flex:1}
+.scroll::-webkit-scrollbar{width:8px;height:8px}
+.scroll::-webkit-scrollbar-thumb{background:#1e302b;border-radius:4px}
+.scroll::-webkit-scrollbar-track{background:transparent}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;margin:8px}
+.card-h{
+  display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);
+  font-size:12px;color:var(--text);
+}
+.card-h .k{font:10.5px var(--mono);color:var(--dim2);letter-spacing:.8px;text-transform:uppercase}
+.card-h .right{margin-left:auto;display:flex;gap:6px;align-items:center}
+.card-b{padding:10px}
+
+/* ── 左栏 ── */
+.minimap-wrap{padding:10px 10px 6px}
+.minimap{position:relative;width:100%;aspect-ratio:1;border:1px solid var(--line2);border-radius:8px;background:#070f0d;overflow:hidden}
+.minimap canvas{width:100%;height:100%;display:block}
+.minimap .hint{position:absolute;left:8px;bottom:6px;font:10px var(--mono);color:var(--dim2)}
+.slots{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:2px 10px 10px}
+.slot{
+  display:flex;align-items:center;gap:6px;padding:6px 7px;border:1px solid var(--line);
+  border-radius:6px;background:#0b1412;font:11.5px var(--mono);color:var(--dim);
+}
+.slot:hover{border-color:var(--line2);color:var(--text)}
+.slot.on{border-color:var(--accent-dim);background:#0f201c;color:var(--accent);box-shadow:inset 0 0 0 1px #1c4b40}
+.slot .sw{width:8px;height:8px;border-radius:2px;flex:none}
+.slot .n{margin-left:auto;font-size:9.5px;color:var(--dim2)}
+
+/* ── 中栏 ── */
+.center{display:flex;flex-direction:column;gap:8px;padding:8px;min-height:0}
+.preview{position:relative;flex:0 0 300px;border:1px solid var(--line);border-radius:8px;background:radial-gradient(circle at 50% 45%,#0f1c19,#070e0d 70%);overflow:hidden}
+.preview canvas{width:100%;height:100%;display:block}
+.preview .ov{position:absolute;left:12px;top:10px;display:flex;flex-direction:column;gap:2px}
+.preview .ov .t{font:11px var(--mono);color:var(--accent);letter-spacing:.6px}
+.preview .ov .s{font:11px var(--mono);color:var(--dim)}
+.preview .tools{position:absolute;right:10px;top:8px;display:flex;gap:6px}
+.chip{
+  padding:4px 9px;border:1px solid var(--line2);border-radius:5px;background:#0c1715cc;
+  font:10.5px var(--mono);color:var(--dim);backdrop-filter:blur(3px);
+}
+.chip:hover{color:var(--text);border-color:var(--accent-dim)}
+.chip.on{color:var(--accent);border-color:var(--accent-dim);background:#0f201c}
+.preview .legend{position:absolute;left:12px;bottom:10px;font:10.5px var(--mono);color:var(--dim2);line-height:1.7}
+
+.neural{flex:1;min-height:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.neural .body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:0}
+.nn{overflow:hidden;padding:4px 8px;display:flex;align-items:center;justify-content:center;min-width:0}
+#nnGraph{width:100%;height:100%;max-width:700px;max-height:400px;display:block}
+.edge{stroke-linecap:round;cursor:pointer}
+.edge:hover{opacity:1!important}
+.edge.sel{stroke:#ffffff!important;stroke-width:2.6!important;opacity:1!important}
+.node{fill:#16241f;stroke:#2c453e;stroke-width:1.4;cursor:pointer}
+.node:hover{stroke:#3f6b60}
+.node.on{stroke:var(--accent);fill:#12241f}
+.nlab{fill:#7b918c;font:10px var(--mono);pointer-events:none}
+.nlab.r{text-anchor:end}
+.nlab.l{text-anchor:start}
+.colcap{fill:#556863;font:9.5px var(--mono);letter-spacing:1px}
+.nn-side{border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:10px;background:#0a1311}
+.nn-side .val{font:22px var(--mono);color:var(--accent);letter-spacing:.5px}
+.nn-side .sub{font:10.5px var(--mono);color:var(--dim2);line-height:1.6}
+.legendbar{display:flex;gap:12px;font:10px var(--mono);color:var(--dim2);margin-top:auto}
+
+/* ── 右栏 ── */
+.inspector{display:flex;flex-direction:column;min-height:0}
+.sec{border-bottom:1px solid var(--line);padding:10px 12px}
+.sec-t{display:flex;align-items:center;gap:8px;font:10.5px var(--mono);color:var(--dim2);letter-spacing:.9px;text-transform:uppercase;margin-bottom:8px}
+.sec-t .r{margin-left:auto;color:var(--dim2);letter-spacing:0}
+.traits{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px}
+.tr{display:flex;flex-direction:column;gap:1px}
+.tr .top{display:flex;justify-content:space-between;align-items:baseline}
+.tr .nm{font-size:11.5px;color:var(--dim)}
+.tr .vl{font:10.5px var(--mono);color:var(--accent)}
+.row{display:grid;grid-template-columns:88px 1fr 54px;align-items:center;gap:8px;margin-bottom:7px}
+.row .nm{font-size:11.5px;color:var(--dim)}
+.row .vl{font:10.5px var(--mono);color:var(--text);text-align:right}
+.row.wide{grid-template-columns:88px 1fr}
+select,.inp{
+  background:#0b1412;border:1px solid var(--line2);border-radius:5px;color:var(--text);
+  font:11.5px var(--mono);padding:4px 6px;width:100%;
+}
+select:focus,.inp:focus{outline:none;border-color:var(--accent-dim)}
+.swatches{display:flex;gap:6px;margin-top:2px}
+.sw2{flex:1;height:18px;border-radius:4px;border:1px solid #0000}
+.kv{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--dim);padding:3px 0}
+.kv b{color:var(--text);font-weight:500}
+.hintline{font:10.5px var(--mono);color:var(--dim2);margin-top:6px;line-height:1.6}
+
+/* ── 底部状态 ── */
+.statusbar{
+  height:26px;flex:none;display:flex;align-items:center;gap:14px;padding:0 12px;
+  border-top:1px solid var(--line);background:#080f0e;font:11px var(--mono);color:var(--dim2);
+}
+.statusbar .ok{color:var(--accent)}
+.statusbar .r{margin-left:auto;display:flex;gap:14px}
+
+/* ── 沙盒主界面 ── */
+#view-sandbox{grid-template-columns:1fr}
+.stage{position:relative;overflow:hidden;background:#d9d9ff}
+.stage>canvas{position:absolute;inset:0;width:100%;height:100%}
+.hud{position:absolute;z-index:2}
+.hud-top{
+  left:0;right:0;top:0;height:34px;display:flex;align-items:center;gap:6px;padding:0 10px;
+  background:linear-gradient(rgba(8,16,14,.92),rgba(8,16,14,.55));
+  border-bottom:1px solid rgba(29,47,42,.8);
+}
+.hud-top .grp{display:flex;gap:4px;align-items:center}
+.hud-top .sep{width:1px;height:16px;background:#27403a;margin:0 6px}
+.pill{
+  padding:3px 9px;border-radius:5px;border:1px solid #27403a;background:#0c1715cc;
+  font:10.5px var(--mono);color:#9fb4ae;
+}
+.pill:hover{color:var(--accent);border-color:var(--accent-dim)}
+.pill.on{color:var(--accent);border-color:var(--accent-dim);background:#12241f}
+.hud-top .meta{margin-left:auto;display:flex;gap:12px;font:10.5px var(--mono);color:#8ba39c}
+.hud-top .meta b{color:#dbe9e5;font-weight:500}
+
+.dock{
+  left:10px;top:46px;display:flex;flex-direction:column;gap:4px;
+  background:rgba(8,16,14,.86);border:1px solid #1d2f2a;border-radius:9px;padding:6px;
+  backdrop-filter:blur(4px);
+}
+.tool{
+  width:38px;height:34px;border-radius:6px;display:grid;place-items:center;gap:0;
+  border:1px solid transparent;color:#8ba39c;font-size:14px;position:relative;
+}
+.tool span{font:8.5px var(--mono);color:#556863;display:block;text-align:center;margin-top:-2px}
+.tool:hover{background:#12201c;color:#dbe9e5}
+.tool.on{background:#12241f;border-color:var(--accent-dim);color:var(--accent)}
+.tool.on span{color:var(--accent)}
+
+.mmwin{
+  position:absolute;left:10px;bottom:34px;width:172px;z-index:3;
+  background:rgba(8,16,14,.92);border:1px solid #1d2f2a;border-radius:9px;overflow:hidden;
+  box-shadow:0 8px 24px rgba(0,0,0,.45);user-select:none;
+}
+.mmwin.hide{display:none}
+.mmwin .h{
+  display:flex;align-items:center;gap:6px;padding:5px 8px;cursor:grab;
+  font:9px var(--mono);color:#556863;letter-spacing:1px;
+  border-bottom:1px solid #1d2f2a;background:#0a1210;
+}
+.mmwin .h:active{cursor:grabbing}
+.mmwin .h .x{
+  margin-left:auto;width:16px;height:15px;border-radius:3px;color:#556863;
+  font-size:12px;line-height:14px;text-align:center;
+}
+.mmwin .h .x:hover{color:#e8697a;background:#1a1013}
+.mmwin canvas{display:block;width:100%;aspect-ratio:1;cursor:crosshair;background:#070f0d}
+.mmwin .f{
+  display:flex;justify-content:space-between;padding:3px 8px;border-top:1px solid #1d2f2a;
+  font:9px var(--mono);color:#556863;
+}
+
+.analysis{
+  right:10px;top:46px;width:236px;background:rgba(8,16,14,.9);border:1px solid #1d2f2a;
+  border-radius:9px;overflow:hidden;backdrop-filter:blur(4px);
+}
+.analysis .h{
+  display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid #1d2f2a;
+  font:10px var(--mono);color:#556863;letter-spacing:1px;
+}
+.analysis .h b{color:var(--accent);font-weight:500;letter-spacing:0;margin-left:auto}
+.analysis .b{padding:9px 10px;display:flex;flex-direction:column;gap:6px}
+.metric{display:flex;justify-content:space-between;font:10.5px var(--mono);color:#8ba39c}
+.metric b{color:#dbe9e5;font-weight:500}
+.bar{height:4px;border-radius:2px;background:#16241f;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#2f7f6d,#5ce0c0)}
+.spark{height:38px;border:1px solid #1d2f2a;border-radius:5px;background:#08110f}
+
+.hud-status{
+  left:0;right:0;bottom:0;height:26px;display:flex;align-items:center;gap:14px;padding:0 12px;
+  background:rgba(8,15,14,.92);border-top:1px solid #1d2f2a;font:10.5px var(--mono);color:#556863;
+}
+.hud-status .r{margin-left:auto;display:flex;gap:14px}
+
+/* ── 创建培养皿 ── */
+.dishview{display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 50%,#0e1a17,#060c0b 70%);position:relative}
+.dishview canvas{width:min(78%,560px);aspect-ratio:1}
+.dishview .cap{position:absolute;left:16px;top:14px;font:11px var(--mono);color:var(--dim2)}
+.form{padding:14px 16px;overflow:auto}
+.form h2{font-size:15px;font-weight:600;margin-bottom:2px}
+.form .sub{font:11px var(--mono);color:var(--dim2);margin-bottom:14px}
+.form .grp{margin-bottom:14px}
+.form .grp>.lbl{font:10.5px var(--mono);color:var(--dim2);letter-spacing:.9px;text-transform:uppercase;margin-bottom:7px}
+.field{display:grid;grid-template-columns:1fr 120px;align-items:center;gap:10px;margin-bottom:8px}
+.field .nm{font-size:12px;color:var(--dim)}
+.field .nm small{display:block;font:10px var(--mono);color:var(--dim2)}
+.seg{display:flex;gap:0;border:1px solid var(--line2);border-radius:6px;overflow:hidden}
+.seg button{flex:1;padding:6px 0;font-size:11.5px;color:var(--dim)}
+.seg button.on{background:#12241f;color:var(--accent)}
+.form .foot{display:flex;gap:10px;margin-top:18px}
+.btn{flex:1;padding:9px 0;border-radius:7px;border:1px solid var(--line2);color:var(--dim);font-size:12.5px}
+.btn.primary{background:linear-gradient(#1b3d34,#142e28);border-color:var(--accent-dim);color:var(--accent)}
+.btn:hover{border-color:var(--accent-dim)}
+.note{font:10.5px var(--mono);color:var(--warn);background:#1a1509;border:1px solid #3a2e12;border-radius:6px;padding:8px 10px;line-height:1.6;margin-bottom:14px}
+
+/* ── 基因库 ── */
+.lib{padding:12px 16px;overflow:auto}
+.libbar{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.iconbtn{width:34px;height:30px;border:1px solid var(--line2);border-radius:6px;color:var(--dim);display:grid;place-items:center;font-size:14px}
+.iconbtn:hover{color:var(--accent);border-color:var(--accent-dim)}
+.search{flex:1;display:flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:6px;padding:0 10px;height:30px;color:var(--dim2)}
+.search input{flex:1;background:none;border:none;color:var(--text);font:12px var(--mono);outline:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.gcard{display:flex;gap:12px;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--panel2)}
+.gcard:hover{border-color:var(--line2);background:#12201c}
+.gthumb{width:86px;height:86px;border-radius:7px;background:#08110f;border:1px solid var(--line);flex:none}
+.gthumb canvas{width:100%;height:100%}
+.ginfo{flex:1;min-width:0}
+.ginfo .nm{font-size:14px;margin-bottom:2px}
+.ginfo .meta{font:10.5px var(--mono);color:var(--dim2);margin-bottom:6px}
+.ginfo .desc{font:11px var(--mono);color:var(--dim);line-height:1.6}
+.ginfo .kb{float:right;font:10.5px var(--mono);color:var(--dim2)}
+
+/* ── 基质设置 ── */
+.subgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand"><b>cellarium</b><span>v0.90 · DEV</span></div>
+    <nav class="tabs" id="tabs">
+      <button class="tab on" data-tab="sandbox">沙盒</button>
+      <button class="tab" data-tab="editor">细胞编辑</button>
+      <button class="tab" data-tab="dish">创建培养皿</button>
+      <button class="tab" data-tab="library">基因库</button>
+      <button class="tab" data-tab="substrate">基质设置</button>
+    </nav>
+    <div class="topmeta">
+      <span><i class="dot"></i><b>tick 12 840</b></span>
+      <span>细胞 <b>812</b> / 8 000</span>
+      <span>倍速 <b>3×</b></span>
+      <span>FPS <b>60</b></span>
+    </div>
+    <button class="close" title="关闭 (Esc)">×</button>
+  </header>
+
+  <!-- ══════════ 沙盒主界面 ══════════ -->
+  <main class="view on" id="view-sandbox">
+    <div class="stage">
+      <canvas id="dishStage"></canvas>
+
+      <div class="hud hud-top">
+        <div class="grp">
+          <button class="pill on">工具</button>
+          <button class="pill">环境设置</button>
+          <button class="pill">显微镜</button>
+          <button class="pill">倍速</button>
+          <button class="pill">分析</button>
+          <button class="pill on" id="mmToggle">小地图</button>
+          <button class="pill">细胞编辑</button>
+        </div>
+        <div class="sep"></div>
+        <div class="grp">
+          <button class="pill on">光场</button>
+          <button class="pill on">食物</button>
+        </div>
+        <div class="meta">
+          <span>tick <b>12 840</b></span>
+          <span>细胞 <b>812</b></span>
+          <span><b>3×</b></span>
+          <span>FPS <b>60</b></span>
+        </div>
+      </div>
+
+      <div class="hud dock">
+        <button class="tool on">✦<span>合成</span></button>
+        <button class="tool">✕<span>移除</span></button>
+        <button class="tool">⌖<span>镊子</span></button>
+        <button class="tool">▲<span>强化</span></button>
+        <button class="tool">◎<span>诊断</span></button>
+        <button class="tool">☣<span>灭菌</span></button>
+        <button class="tool">◍<span>食物</span></button>
+        <button class="tool">☀<span>光照</span></button>
+      </div>
+
+      <div class="mmwin" id="mmWin">
+        <div class="h" id="mmHandle">MINIMAP · 小地图<span class="x" id="mmClose">×</span></div>
+        <canvas id="mmStage" width="320" height="320"></canvas>
+        <div class="f"><span id="mmZoom">1.0×</span><span>点击跳转 · 滚轮缩放</span></div>
+      </div>
+
+      <div class="hud analysis">
+        <div class="h">分析 · ANALYSIS <b>运行中</b></div>
+        <div class="b">
+          <div class="metric"><span>种群</span><b>812 / 8000</b></div>
+          <div class="bar"><i style="width:10.1%"></i></div>
+          <div class="metric"><span>能量流 · 产能</span><b>+0.0124</b></div>
+          <div class="metric"><span>能量流 · 耗能</span><b>−0.0098</b></div>
+          <div class="metric"><span>出生 / 死亡</span><b>693 / 12</b></div>
+          <div class="metric"><span>光照 break-even</span><b>0.150</b></div>
+          <div class="spark"><canvas id="spark" width="440" height="76" style="width:100%;height:100%"></canvas></div>
+          <div class="metric"><span>NaN 复位</span><b style="color:#5ce0c0">0</b></div>
+        </div>
+      </div>
+
+      <div class="hud hud-status">
+        <span style="color:#5ce0c0">● 运行中</span>
+        <span>已切换到模式 1：M1 光合</span>
+        <span>选中细胞 #214 · 能量 0.18</span>
+        <div class="r"><span>tick 12 840</span><span>hash 0x8f3a…c21</span><span>LOD 0</span></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ══════════ 细胞编辑 ══════════ -->
+  <main class="view" id="view-editor">
+
+    <aside class="pane">
+      <div class="pane-h" style="border-top:1px solid var(--line)">模式槽 · MODES<span class="tag" id="modeCount">12 / 40</span></div>
+      <div class="scroll">
+        <div class="slots" id="slots"></div>
+      </div>
+      <div style="padding:8px 10px;border-top:1px solid var(--line);display:grid;gap:6px">
+        <button class="chip" style="text-align:left">＋ 新建模式</button>
+        <button class="chip" style="text-align:left">模板 · 链 / 管 / 三角</button>
+      </div>
+    </aside>
+
+    <section class="center">
+      <div class="preview">
+        <canvas id="preview" width="1400" height="600"></canvas>
+        <div class="ov">
+          <div class="t" id="pvTitle">M1 · 光合细胞 · 链 4</div>
+          <div class="s" id="pvSub">4 细胞 · 3 连接 · 跨度 31.7</div>
+        </div>
+        <div class="tools">
+          <button class="chip" id="shapeBtn">形态：链 4</button>
+          <button class="chip on">实时</button>
+          <button class="chip">重置</button>
+        </div>
+        <div class="legend">
+          <div>● 细胞质 = 类型色 · 边 = 深色描边</div>
+          <div>— 连接静息距 1.5r · 虚线 = 分裂面</div>
+        </div>
+      </div>
+
+      <div class="neural">
+        <div class="card-h">
+          <span class="k">NEURAL · 权重</span>
+          <span style="color:var(--dim)">10 输入 → 4 隐藏 → 6 输出 · 64 权重</span>
+          <div class="right">
+            <button class="chip" id="wFilter" title="只画 |权重| 大于阈值的连线">过滤 |w| &gt; 0.3</button>
+            <button class="chip">随机</button>
+            <button class="chip">清零</button>
+            <button class="chip">载入</button>
+          </div>
+        </div>
+        <div class="body">
+          <div class="nn"><svg id="nnGraph" viewBox="0 0 700 400" preserveAspectRatio="xMidYMid meet"></svg></div>
+          <div class="nn-side">
+            <div>
+              <div class="sub">当前权重</div>
+              <div class="val" id="wVal">+0.42</div>
+              <div class="sub" id="wName">营养 → 前进</div>
+            </div>
+            <input type="range" id="wRange" min="-200" max="200" value="42">
+            <div class="sub" style="display:flex;justify-content:space-between">
+              <span>−2.00</span><span>0</span><span>+2.00</span>
+            </div>
+            <div class="legendbar">
+              <span style="color:var(--accent)">■ 正</span>
+              <span style="color:var(--violet)">■ 负</span>
+              <span>■ 零</span>
+            </div>
+            <div class="hintline">点<b>连线</b>选中，拖滑块调值。<br>线粗 = |权重| · 青=正 / 紫=负。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="pane inspector">
+      <div class="pane-h">性状 · TRAITS<span class="tag">0 = 中性</span></div>
+      <div class="sec" style="padding-bottom:6px">
+        <div class="traits" id="traits"></div>
+      </div>
+
+      <div class="pane-h" style="border-top:1px solid var(--line)">模式参数 · MODE</div>
+      <div class="scroll">
+        <div class="sec">
+          <div class="sec-t">类型 / 子代</div>
+          <div class="row"><span class="nm">细胞类型</span><select><option>光合细胞</option><option>吞噬细胞</option><option>掠食细胞</option><option>鞭毛细胞</option><option>角质细胞</option><option>硝化细胞</option></select></div>
+          <div class="row"><span class="nm">子代 1 模式</span><select><option>M1 光合</option><option>M2 掠食</option></select></div>
+          <div class="row"><span class="nm">子代 2 模式</span><select><option>M1 光合</option><option>M2 掠食</option></select></div>
+          <div class="row"><span class="nm">子代1角度</span><input type="range" min="0" max="1000" value="0"><span class="vl">0.000</span></div>
+          <div class="row"><span class="nm">子代2角度</span><input type="range" min="0" max="1000" value="0"><span class="vl">0.000</span></div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-t">分裂 · SPLIT<span class="r">Macro 参考</span></div>
+          <div class="row"><span class="nm">分裂质量</span><input type="range" min="5" max="36" value="24"><span class="vl">0.24</span></div>
+          <div class="row"><span class="nm">母细胞保留</span><input type="range" min="5" max="95" value="50"><span class="vl">0.50</span></div>
+          <div class="row"><span class="nm">分裂角度</span><input type="range" min="0" max="1000" value="0"><span class="vl">0.000</span></div>
+          <div class="row"><span class="nm">分裂角度2</span><input type="range" min="0" max="1000" value="250"><span class="vl">0.250</span></div>
+          <div class="row"><span class="nm">最大层级</span><input type="range" min="0" max="20" value="7"><span class="vl">7</span></div>
+          <div class="hintline">基因模式下分裂次数由端粒控制，这里只是 Macro 参考值。</div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-t">物理 / 颜色</div>
+          <div class="row"><span class="nm">营养优先级</span><input type="range" min="0" max="100" value="49"><span class="vl">0.49</span></div>
+          <div class="row"><span class="nm">连接传递率</span><input type="range" min="0" max="100" value="12"><span class="vl">0.12</span></div>
+          <div class="row"><span class="nm">骨架强度</span><input type="range" min="0" max="200" value="100"><span class="vl">1.00</span></div>
+          <div class="row"><span class="nm">细胞大小</span><input type="range" min="50" max="200" value="100"><span class="vl">1.00</span></div>
+          <div class="row"><span class="nm">最大连接数</span><input type="range" min="0" max="16" value="4"><span class="vl">4</span></div>
+          <div class="row wide"><span class="nm">颜色</span>
+            <div class="swatches"><div class="sw2" style="background:#8fd6bf"></div><div class="sw2" style="background:#8fd6bf66"></div><div class="sw2" style="background:#0e1a17"></div></div>
+          </div>
+        </div>
+
+        <div class="sec">
+          <div class="sec-t">个体规模 / 谱系</div>
+          <div class="row"><span class="nm">规模上限</span><input type="range" min="0" max="64" value="0"><span class="vl">不限</span></div>
+          <div class="row"><span class="nm">端粒</span><input type="range" min="0" max="40" value="0"><span class="vl">不限</span></div>
+          <div class="kv"><span>GNP1 八性状</span><b>全 0（中性）</b></div>
+          <div class="kv"><span>基因组问题</span><b style="color:var(--accent)">0 项</b></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ══════════ 创建培养皿 ══════════ -->
+  <main class="view" id="view-dish">
+    <div class="dishview">
+      <div class="cap">DISH PREVIEW · 俯视</div>
+      <canvas id="dishCanvas" width="700" height="700"></canvas>
+    </div>
+    <div class="form">
+      <h2>新建培养皿</h2>
+      <div class="sub">DISH · 培养环境与初始条件</div>
+
+      <div class="grp">
+        <div class="lbl">名称</div>
+        <input class="inp" value="木卫二 · 冰下浅层">
+      </div>
+
+      <div class="grp">
+        <div class="lbl">形状</div>
+        <div class="seg" id="shapeSeg">
+          <button class="on">圆形</button><button>矩形</button><button>环形</button>
+        </div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">尺寸</div>
+        <div class="field"><span class="nm">直径<small>mm · 换算为 240 单位</small></span><input class="inp" value="1.0"></div>
+        <div class="field"><span class="nm">边界模式<small>实体边界 · 环绕建设中</small></span><input class="inp" value="实体"></div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">上限</div>
+        <div class="field"><span class="nm">最大细胞数</span><input class="inp" value="8000"></div>
+        <div class="field"><span class="nm">最大食物数</span><input class="inp" value="3500"></div>
+      </div>
+
+      <div class="note">高级设置供高级用途：上限过高会导致模拟明显变慢。当前配置约占 32 MB。</div>
+
+      <div class="foot">
+        <button class="btn">取消</button>
+        <button class="btn primary">开始</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ══════════ 基因库 ══════════ -->
+  <main class="view" id="view-library">
+    <div class="lib">
+      <div class="libbar">
+        <button class="iconbtn">▣</button>
+        <button class="iconbtn">⇄</button>
+        <div class="search"><span>⌕</span><input placeholder="搜索基因组"><span style="color:var(--dim2);font-size:10.5px">⌘K</span></div>
+        <button class="iconbtn">☰</button>
+        <button class="iconbtn">↺</button>
+        <button class="iconbtn">⤓</button>
+      </div>
+      <div class="cards" id="gcards"></div>
+    </div>
+  </main>
+
+  <!-- ══════════ 基质设置 ══════════ -->
+  <main class="view" id="view-substrate">
+    <div class="dishview">
+      <div class="cap">SUBSTRATE · 场通道预览</div>
+      <canvas id="subCanvas" width="700" height="700"></canvas>
+    </div>
+    <div class="form">
+      <h2>培养皿基质</h2>
+      <div class="sub">SUBSTRATE · 五个环境场 + 物理参数</div>
+
+      <div class="grp">
+        <div class="lbl">营养 · 通道 0</div>
+        <div class="row"><span class="nm">基准密度</span><input type="range" min="0" max="400" value="100"><span class="vl">1.00</span></div>
+        <div class="row"><span class="nm">投放间隔</span><input type="range" min="1" max="60" value="6"><span class="vl">6 tick</span></div>
+        <div class="row"><span class="nm">单颗质量</span><input type="range" min="0" max="200" value="80"><span class="vl">0.80</span></div>
+        <div class="row"><span class="nm">气味强度</span><input type="range" min="0" max="20" value="4"><span class="vl">0.004</span></div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">光照 · 通道 3</div>
+        <div class="row"><span class="nm">强度</span><input type="range" min="0" max="200" value="60"><span class="vl">0.60</span></div>
+        <div class="row"><span class="nm">范围</span><input type="range" min="20" max="200" value="70"><span class="vl">0.70</span></div>
+        <div class="row"><span class="nm">衰减</span><input type="range" min="0" max="100" value="70"><span class="vl">0.70</span></div>
+        <div class="row"><span class="nm">光源模式</span><select><option>中心点光</option><option>边缘定向</option><option>全皿均匀</option></select></div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">温度 / 氧气 / 信号</div>
+        <div class="row"><span class="nm">温度</span><input type="range" min="250" max="320" value="273"><span class="vl">273 K</span></div>
+        <div class="row"><span class="nm">氧气</span><input type="range" min="0" max="100" value="20"><span class="vl">0.20</span></div>
+        <div class="row"><span class="nm">信号衰减</span><input type="range" min="0" max="100" value="40"><span class="vl">0.004</span></div>
+      </div>
+
+      <div class="grp">
+        <div class="lbl">物理</div>
+        <div class="row"><span class="nm">黏度</span><input type="range" min="0" max="100" value="30"><span class="vl">0.30</span></div>
+        <div class="row"><span class="nm">重力</span><input type="range" min="0" max="100" value="0"><span class="vl">0.00</span></div>
+        <div class="row"><span class="nm">场分辨率</span><input type="range" min="16" max="128" value="64"><span class="vl">64²</span></div>
+      </div>
+
+      <div class="foot">
+        <button class="btn">恢复默认</button>
+        <button class="btn primary">应用</button>
+      </div>
+    </div>
+  </main>
+
+  <footer class="statusbar">
+    <span class="ok">● 运行中</span>
+    <span>已切换到模式 1：M1 光合</span>
+    <span>选中细胞 #214 · 能量 0.18</span>
+    <div class="r">
+      <span>tick 12 840</span><span>hash 0x8f3a…c21</span><span>NaN 复位 0</span>
+    </div>
+  </footer>
+</div>
+
+<script>
+/* ───── 状态 ───── */
+const S = {
+  mode: 1,
+  shape: 0,
+  traits: [0,0,0,0,0,0,0,0],
+  traitNames: ['速度','感知','外壳','攻击','繁殖','代谢','神经','耐温'],
+  modes: [
+    {n:'M0', type:'受精卵', c:'#c9a86a'},
+    {n:'M1', type:'光合',   c:'#8fd6bf'},
+    {n:'M2', type:'掠食',   c:'#e8697a'},
+    {n:'M3', type:'鞭毛',   c:'#8fb8f0'},
+    {n:'M4', type:'吞噬',   c:'#c9a86a'},
+    {n:'M5', type:'角质',   c:'#a0b3ae'},
+    {n:'M6', type:'光合',   c:'#8fd6bf'},
+    {n:'M7', type:'硝化',   c:'#9d8bf0'},
+    {n:'M8', type:'光合',   c:'#8fd6bf'},
+    {n:'M9', type:'—',      c:'#2a3b36'},
+    {n:'M10',type:'—',      c:'#2a3b36'},
+    {n:'M11',type:'—',      c:'#2a3b36'},
+  ],
+  shapes: [
+    {k:'链 4',  pts:[[0,0],[1,0],[2,0],[3,0]]},
+    {k:'管 6',  pts:[[0,0],[1,0],[2,0],[3,0],[4,0],[5,0]]},
+    {k:'三角 3',pts:[[0,0],[1,0],[0.5,-0.87]]},
+    {k:'矩形 4',pts:[[0,0],[1,0],[0,1],[1,1]]},
+    {k:'之字 4',pts:[[0,0],[0.87,-0.5],[1.74,0],[2.6,-0.5]]},
+  ],
+  wSel: {layer:0, i:0, j:0},
+  wFilter: false,
+  wThreshold: 0.3,
+  weights: [],
+  inputs: ['营养','温度','氧气','光照','信号','同类邻居','异类邻居','能量','营养梯度','信号梯度'],
+  hidden: ['H1','H2','H3','H4'],
+  outputs: ['前进','转向','攻击','吞噬','分泌','静止'],
+};
+
+/* 确定性伪随机 */
+let seed = 20261203;
+function rnd(){ seed = (seed*1664525 + 1013904223) & 0x7fffffff; return seed / 0x7fffffff; }
+
+/* 权重初始化 */
+for (let i=0;i<10;i++){ S.weights.push([]); for(let j=0;j<4;j++) S.weights[i].push((rnd()*2-1)*1.2); }
+const W2 = []; for(let i=0;i<4;i++){ W2.push([]); for(let j=0;j<6;j++) W2[i].push((rnd()*2-1)*1.2); }
+
+/* ───── Tab ───── */
+document.getElementById('tabs').addEventListener('click', e=>{
+  const b = e.target.closest('.tab'); if(!b) return;
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on', t===b));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on', v.id === 'view-'+b.dataset.tab));
+  if(b.dataset.tab==='sandbox'){ drawSandbox(); drawSpark(); }
+  if(b.dataset.tab==='dish') drawDish();
+  if(b.dataset.tab==='substrate') drawSub();
+  if(b.dataset.tab==='library') drawThumbs();
+});
+
+/* ───── 模式槽 ───── */
+const slotsEl = document.getElementById('slots');
+S.modes.forEach((m,idx)=>{
+  const d = document.createElement('button');
+  d.className = 'slot' + (idx===S.mode?' on':'');
+  d.innerHTML = `<span class="sw" style="background:${m.c}"></span>${m.n}<span class="n">${m.type}</span>`;
+  d.onclick = ()=>{
+    S.mode = idx;
+    document.querySelectorAll('.slot').forEach((s,i)=>s.classList.toggle('on', i===idx));
+    document.getElementById('pvTitle').textContent = `${m.n} · ${m.type}细胞 · ${S.shapes[S.shape].k}`;
+  };
+  slotsEl.appendChild(d);
+});
+document.getElementById('modeCount').textContent = S.modes.length + ' / 40';
+
+/* ───── 性状 ───── */
+const traitsEl = document.getElementById('traits');
+S.traitNames.forEach((nm,i)=>{
+  const d = document.createElement('div');
+  d.className='tr';
+  d.innerHTML = `<div class="top"><span class="nm">${nm}</span><span class="vl">0</span></div>
+                 <input type="range" min="0" max="255" value="0">`;
+  const r = d.querySelector('input'), v = d.querySelector('.vl');
+  r.oninput = ()=>{ v.textContent = r.value; S.traits[i]=+r.value; };
+  traitsEl.appendChild(d);
+});
+
+/* ───── 神经网络 ───── */
+function wColor(v){
+  const a = Math.min(1, Math.abs(v)/2);
+  return v>=0 ? `rgba(92,224,192,${0.12+0.75*a})` : `rgba(157,139,240,${0.12+0.75*a})`;
+}
+const SVGNS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs){
+  const n = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  return n;
+}
+function wColor(v){
+  const a = Math.min(1, Math.abs(v)/2);
+  return v>=0 ? 'rgba(92,224,192,' + (0.18+0.72*a) + ')' : 'rgba(157,139,240,' + (0.18+0.72*a) + ')';
+}
+function buildNN(){
+  const svg = document.getElementById('nnGraph');
+  svg.innerHTML = '';
+  const H = 400, top = 34, bot = H - 16;
+  const X = [150, 350, 550];
+  const ys = n => { const a=[]; const sp=(bot-top)/Math.max(1,n-1); for(let i=0;i<n;i++) a.push(top+i*sp); return a; };
+  const yi = ys(10), yh = ys(4), yo = ys(6);
+
+  const caps = [['输入 · INPUT', X[0]-6, 'end'], ['隐藏 · HIDDEN', X[1], 'middle'], ['输出 · OUTPUT', X[2]+6, 'start']];
+  caps.forEach(function(c){
+    const t = el('text', {x:c[1], y:14, class:'colcap', 'text-anchor':c[2]});
+    t.textContent = c[0]; svg.appendChild(t);
+  });
+
+  const edges = el('g', {});
+  let hiddenCount = 0;
+  function addEdge(x1,y1,x2,y2,w,sel,onClick){
+    // 过滤：弱边不画（选中的那条永远保留，否则调完看不见自己改的是哪根）
+    if (S.wFilter && Math.abs(w) < S.wThreshold && !sel) { hiddenCount++; return; }
+    const d = 'M'+x1+','+y1+' C'+((x1+x2)/2)+','+y1+' '+((x1+x2)/2)+','+y2+' '+x2+','+y2;
+    const hit = el('path', {d:d, fill:'none', stroke:'transparent', 'stroke-width':9});
+    const vis = el('path', {d:d, fill:'none', stroke:wColor(w),
+      'stroke-width':(0.7+Math.min(2.6,Math.abs(w)*1.5)).toFixed(2),
+      opacity: sel ? 1 : (0.30+Math.min(0.6,Math.abs(w)*0.35)).toFixed(2),
+      class:'edge'+(sel?' sel':'')});
+    hit.addEventListener('click', onClick);
+    edges.appendChild(hit); edges.appendChild(vis);
+  }
+  for (let i=0;i<10;i++){
+    for (let j=0;j<4;j++){
+      (function(i,j){
+        const sel = S.wSel.layer===0 && S.wSel.i===i && S.wSel.j===j;
+        addEdge(X[0]+9, yi[i], X[1]-9, yh[j], S.weights[i][j], sel, function(){
+          S.wSel={layer:0,i:i,j:j}; const filterBtn = document.getElementById('wFilter');
+filterBtn.onclick = function(){
+  S.wFilter = !S.wFilter;
+  filterBtn.classList.toggle('on', S.wFilter);
+  filterBtn.textContent = S.wFilter ? '过滤 ON · |w| > 0.3' : '过滤 |w| > 0.3';
+  buildNN();
+};
+
+buildNN(); showW();
+        });
+      })(i,j);
+    }
+  }
+  for (let i=0;i<4;i++){
+    for (let j=0;j<6;j++){
+      (function(i,j){
+        const sel = S.wSel.layer===1 && S.wSel.i===i && S.wSel.j===j;
+        addEdge(X[1]+9, yh[i], X[2]-9, yo[j], W2[i][j], sel, function(){
+          S.wSel={layer:1,i:i,j:j}; buildNN(); showW();
+        });
+      })(i,j);
+    }
+  }
+  svg.appendChild(edges);
+
+  function drawCol(x, list, labels, col){
+    list.forEach(function(y,i){
+      let on = false;
+      if (col===0) on = (S.wSel.layer===0 && S.wSel.i===i);
+      if (col===1) on = (S.wSel.layer===0 && S.wSel.j===i) || (S.wSel.layer===1 && S.wSel.i===i);
+      if (col===2) on = (S.wSel.layer===1 && S.wSel.j===i);
+      svg.appendChild(el('circle', {cx:x, cy:y, r:8, class:'node'+(on?' on':'')}));
+      const t = el('text', {x: col===0 ? x-14 : x+14, y: y+3.5, class:'nlab '+(col===0?'r':'l')});
+      t.textContent = labels[i]; svg.appendChild(t);
+    });
+  }
+  drawCol(X[0], yi, S.inputs, 0);
+  drawCol(X[1], yh, S.hidden, 1);
+  drawCol(X[2], yo, S.outputs, 2);
+
+  if (S.wFilter && hiddenCount > 0){
+    const t = el('text', {x: 8, y: H-4, class:'colcap'});
+    t.textContent = '已隐藏 ' + hiddenCount + ' 条弱连接';
+    svg.appendChild(t);
+  }
+}
+
+document.getElementById('wRange').oninput = e=>{ setW(+e.target.value/100); buildNN(); showW(); };
+buildNN(); showW();
+
+/* ───── 小地图 ───── */
+const MM = {cx: 0, cy: 0, zoom: 1};
+function drawMinimap(id){
+  const c = document.getElementById(id), g = c.getContext('2d');
+  const W=c.width,H=c.height,cx=W/2,cy=H/2,R=W*0.42;
+  g.clearRect(0,0,W,H);
+  // 皿
+  g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle='#0a1512'; g.fill();
+  g.strokeStyle='#27403a'; g.lineWidth=2; g.stroke();
+  // 光斑
+  const grd = g.createRadialGradient(cx,cy,4,cx,cy,R*0.45);
+  grd.addColorStop(0,'rgba(240,180,92,.16)'); grd.addColorStop(1,'rgba(240,180,92,0)');
+  g.fillStyle=grd; g.beginPath(); g.arc(cx,cy,R*0.45,0,7); g.fill();
+  // 细胞
+  let s2=7;
+  for(let i=0;i<620;i++){
+    s2=(s2*16807)%2147483647;
+    const a=(s2/2147483647)*Math.PI*2;
+    s2=(s2*16807)%2147483647;
+    const r=Math.sqrt(s2/2147483647)*R*0.94;
+    const x=cx+Math.cos(a)*r, y=cy+Math.sin(a)*r;
+    g.fillStyle = r < R*0.45 ? 'rgba(143,214,191,.85)' : 'rgba(143,214,191,.28)';
+    g.fillRect(x,y,1.7,1.7);
+  }
+  // 视野框：大小随 zoom 变化，位置随点击跳转
+  const vw = R*1.44/MM.zoom, vh = R*1.2/MM.zoom;
+  let vx = cx + MM.cx - vw/2, vy = cy + MM.cy - vh/2;
+  vx = Math.max(cx-R, Math.min(cx+R-vw, vx));
+  vy = Math.max(cy-R, Math.min(cy+R-vh, vy));
+  g.fillStyle='rgba(92,224,192,.07)'; g.fillRect(vx,vy,vw,vh);
+  g.strokeStyle='#5ce0c0'; g.lineWidth=1.5; g.strokeRect(vx,vy,vw,vh);
+}
+
+/* ───── 预览 ───── */
+function fitCanvas(c){
+  const r = c.getBoundingClientRect();
+  if (r.width < 4 || r.height < 4) return false;
+  c.width = Math.round(r.width); c.height = Math.round(r.height);
+  return true;
+}
+
+function drawPreview(){
+  const c = document.getElementById('preview');
+  if (!fitCanvas(c)) return;
+  const g=c.getContext('2d');
+  const W=c.width,H=c.height;
+  g.clearRect(0,0,W,H);
+  // 网格
+  g.strokeStyle='rgba(39,64,58,.5)'; g.lineWidth=1;
+  for(let x=0;x<W;x+=70){ g.beginPath(); g.moveTo(x,0); g.lineTo(x,H); g.stroke(); }
+  for(let y=0;y<H;y+=70){ g.beginPath(); g.moveTo(0,y); g.lineTo(W,y); g.stroke(); }
+  // 形状（半径随画布高度自适应）
+  const pts = S.shapes[S.shape].pts;
+  const R = Math.min(H*0.17, W*0.06, 78), gap = R*1.5,
+        ox = W/2 - (pts.reduce((a,p)=>a+p[0],0)/pts.length)*gap,
+        oy = H/2 - (pts.reduce((a,p)=>a+p[1],0)/pts.length)*gap;
+  const P = pts.map(p=>[ox+p[0]*gap, oy+p[1]*gap]);
+  // 连接
+  for(let i=0;i<P.length-1;i++){
+    g.beginPath(); g.moveTo(P[i][0],P[i][1]); g.lineTo(P[i+1][0],P[i+1][1]);
+    g.strokeStyle='rgba(143,214,191,.55)'; g.lineWidth=9; g.lineCap='round'; g.stroke();
+  }
+  // 细胞
+  P.forEach((p,i)=>{
+    const col = i===0 ? '#c9a86a' : '#8fd6bf';
+    g.beginPath(); g.arc(p[0],p[1],R,0,7);
+    g.fillStyle = hexA(col,.88); g.fill();
+    g.strokeStyle = shade(col,.55); g.lineWidth=7; g.stroke();
+    // 核
+    g.beginPath(); g.arc(p[0],p[1],R*0.3,0,7);
+    g.fillStyle='rgba(12,26,23,.75)'; g.fill();
+    // 高光
+    g.beginPath(); g.arc(p[0]-R*0.28,p[1]-R*0.3,R*0.22,0,7);
+    g.fillStyle='rgba(255,255,255,.16)'; g.fill();
+  });
+  // 分裂面虚线（第一个细胞）
+  g.setLineDash([6,6]); g.strokeStyle='rgba(240,180,92,.8)'; g.lineWidth=2;
+  g.beginPath(); g.moveTo(P[0][0], P[0][1]-R*1.15); g.lineTo(P[0][0], P[0][1]+R*1.15); g.stroke();
+  g.setLineDash([]);
+}
+function hexA(hex,a){ const n=parseInt(hex.slice(1),16); return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`; }
+function shadeHex(hex,k){ return shade(hex,k); }
+function shade(hex,k){ const n=parseInt(hex.slice(1),16);
+  return `rgb(${Math.round((n>>16&255)*k)},${Math.round((n>>8&255)*k)},${Math.round((n&255)*k)})`; }
+
+document.getElementById('shapeBtn').onclick = ()=>{
+  S.shape = (S.shape+1) % S.shapes.length;
+  document.getElementById('shapeBtn').textContent = '形态：' + S.shapes[S.shape].k;
+  const m = S.modes[S.mode];
+  document.getElementById('pvTitle').textContent = `${m.n} · ${m.type}细胞 · ${S.shapes[S.shape].k}`;
+  document.getElementById('pvSub').textContent = `${S.shapes[S.shape].pts.length} 细胞 · ${Math.max(0,S.shapes[S.shape].pts.length-1)} 连接`;
+  drawPreview();
+};
+
+/* ───── 小地图交互：拖动 / 关闭 / 点击跳转 / 滚轮缩放 ───── */
+(function(){
+  const win = document.getElementById('mmWin');
+  const handle = document.getElementById('mmHandle');
+  const closeBtn = document.getElementById('mmClose');
+  const canvas = document.getElementById('mmStage');
+  if (!win || !handle || !canvas) return;
+
+  // 拖动
+  let drag = false, ox = 0, oy = 0;
+  handle.addEventListener('mousedown', e=>{
+    if (e.target === closeBtn) return;
+    drag = true;
+    const r = win.getBoundingClientRect();
+    ox = e.clientX - r.left; oy = e.clientY - r.top;
+    e.preventDefault();
+  });
+  document.addEventListener('mousemove', e=>{
+    if (!drag) return;
+    const stage = win.parentElement.getBoundingClientRect();
+    let x = e.clientX - stage.left - ox;
+    let y = e.clientY - stage.top - oy;
+    x = Math.max(0, Math.min(stage.width - win.offsetWidth, x));
+    y = Math.max(0, Math.min(stage.height - win.offsetHeight, y));
+    win.style.left = x + 'px';
+    win.style.top = y + 'px';
+    win.style.bottom = 'auto';
+  });
+  document.addEventListener('mouseup', ()=>{ drag = false; });
+
+  // 关闭（顶栏「小地图」可再打开）
+  closeBtn.addEventListener('click', e=>{ e.stopPropagation(); win.classList.add('hide'); });
+
+  // 点击跳转
+  canvas.addEventListener('click', e=>{
+    const r = canvas.getBoundingClientRect();
+    const W = canvas.width, H = canvas.height, cx = W/2, cy = H/2, R = W*0.42;
+    const px = (e.clientX - r.left) / r.width * W;
+    const py = (e.clientY - r.top) / r.height * H;
+    MM.cx = Math.max(-R, Math.min(R, px - cx));
+    MM.cy = Math.max(-R, Math.min(R, py - cy));
+    drawMinimap('mmStage');
+  });
+
+  // 滚轮缩放
+  canvas.addEventListener('wheel', e=>{
+    e.preventDefault();
+    MM.zoom = Math.max(0.5, Math.min(6, MM.zoom * (e.deltaY > 0 ? 0.88 : 1.14)));
+    document.getElementById('mmZoom').textContent = MM.zoom.toFixed(1) + '×';
+    drawMinimap('mmStage');
+  }, {passive:false});
+})();
+
+/* ───── 沙盒主视图 ───── */
+function drawSandbox(){
+  const c = document.getElementById('dishStage');
+  if (!fitCanvas(c)) return;
+  const g = c.getContext('2d'), W = c.width, H = c.height;
+  const cx = W*0.52, cy = H*0.54, R = Math.min(W,H)*0.44;
+
+  g.clearRect(0,0,W,H);
+  g.fillStyle = '#d9d9ff'; g.fillRect(0,0,W,H);
+  // 皿
+  g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle='#e3e3ff'; g.fill();
+  g.strokeStyle='#8f93c4'; g.lineWidth=2; g.stroke();
+  // 光斑（中心点光）
+  const grd = g.createRadialGradient(cx,cy,R*0.04,cx,cy,R*0.62);
+  grd.addColorStop(0,'rgba(255,236,190,.85)');
+  grd.addColorStop(.55,'rgba(255,244,214,.35)');
+  grd.addColorStop(1,'rgba(255,244,214,0)');
+  g.save(); g.beginPath(); g.arc(cx,cy,R,0,7); g.clip();
+  g.fillStyle=grd; g.fillRect(0,0,W,H);
+  g.restore();
+
+  // 细胞（簇状分布）
+  let s5 = 4242;
+  const cols = ['#8fd6bf','#c9a86a','#8fb8f0','#e8697a','#a0b3ae','#9d8bf0'];
+  for (let i=0;i<210;i++){
+    s5=(s5*16807)%2147483647; const a=(s5/2147483647)*Math.PI*2;
+    s5=(s5*16807)%2147483647; const rr=Math.sqrt(s5/2147483647)*R*0.72;
+    s5=(s5*16807)%2147483647; const cl=cols[s5%cols.length];
+    s5=(s5*16807)%2147483647; const rad=5+ (s5%5);
+    const x=cx+Math.cos(a)*rr, y=cy+Math.sin(a)*rr;
+    const lit = rr < R*0.5;
+    g.beginPath(); g.arc(x,y,rad,0,7);
+    g.fillStyle = hexA(cl, lit?0.92:0.45); g.fill();
+    g.globalAlpha = lit?0.95:0.4;
+    g.strokeStyle = shade(cl,0.55); g.lineWidth=1.6; g.stroke();
+    g.globalAlpha = 1;
+    if (i%7===0){
+      g.beginPath(); g.arc(x,y,rad*0.32,0,7);
+      g.fillStyle='rgba(20,32,44,.35)'; g.fill();
+    }
+  }
+  // 食物颗粒
+  let s6=99;
+  for (let i=0;i<26;i++){
+    s6=(s6*16807)%2147483647; const x=cx-R*0.6+(s6/2147483647)*R*1.2;
+    s6=(s6*16807)%2147483647; const y=cy-R*0.6+(s6/2147483647)*R*1.2;
+    g.beginPath(); g.arc(x,y,2.6,0,7);
+    g.fillStyle='rgba(226,180,90,.85)'; g.fill();
+  }
+  // 视野框
+  g.strokeStyle='rgba(92,224,192,.55)'; g.lineWidth=1.2;
+  g.strokeRect(cx-R*0.72, cy-R*0.6, R*1.44, R*1.2);
+}
+
+/* 种群曲线 */
+function drawSpark(){
+  const c = document.getElementById('spark'); if(!c) return;
+  const g=c.getContext('2d'), W=c.width, H=c.height;
+  g.clearRect(0,0,W,H);
+  const pts=[]; let v=0.18;
+  for(let i=0;i<64;i++){ v += (Math.sin(i*0.31)*0.06 + 0.012) * (1 - v*0.55); pts.push(v); }
+  g.beginPath();
+  pts.forEach((p,i)=>{ const x=i/(pts.length-1)*W, y=H-8-p*(H-16); i?g.lineTo(x,y):g.moveTo(x,y); });
+  g.strokeStyle='#5ce0c0'; g.lineWidth=1.6; g.stroke();
+  g.lineTo(W,H); g.lineTo(0,H); g.closePath();
+  g.fillStyle='rgba(92,224,192,.12)'; g.fill();
+}
+
+/* ───── 培养皿预览 ───── */
+function drawDish(){
+  const c = document.getElementById('dishCanvas'), g=c.getContext('2d');
+  const W=c.width,H=c.height,cx=W/2,cy=H/2,R=W*0.36;
+  g.clearRect(0,0,W,H);
+  const grd = g.createRadialGradient(cx,cy,R*0.1,cx,cy,R);
+  grd.addColorStop(0,'rgba(92,224,192,.10)'); grd.addColorStop(1,'rgba(92,224,192,0)');
+  g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle='#0b1614'; g.fill();
+  g.fillStyle=grd; g.fill();
+  g.strokeStyle='#3a6b5e'; g.lineWidth=3; g.stroke();
+  g.strokeStyle='rgba(92,224,192,.18)'; g.lineWidth=1;
+  g.beginPath(); g.arc(cx,cy,R*0.66,0,7); g.stroke();
+  g.beginPath(); g.arc(cx,cy,R*0.33,0,7); g.stroke();
+  g.setLineDash([8,10]); g.beginPath(); g.moveTo(cx,cy-R); g.lineTo(cx,cy+R); g.moveTo(cx-R,cy); g.lineTo(cx+R,cy); g.stroke();
+  g.setLineDash([]);
+  g.fillStyle='#7b918c'; g.font='20px monospace'; g.fillText('Ø 1.0 mm · 圆形', cx-R, cy+R+40);
+}
+function drawSub(){
+  const c = document.getElementById('subCanvas'), g=c.getContext('2d');
+  const W=c.width,H=c.height,cx=W/2,cy=H/2,R=W*0.36;
+  g.clearRect(0,0,W,H);
+  g.beginPath(); g.arc(cx,cy,R,0,7); g.fillStyle='#0b1614'; g.fill();
+  const grd=g.createRadialGradient(cx,cy,10,cx,cy,R);
+  grd.addColorStop(0,'rgba(240,180,92,.55)'); grd.addColorStop(.55,'rgba(240,180,92,.18)'); grd.addColorStop(1,'rgba(240,180,92,0)');
+  g.fillStyle=grd; g.fill();
+  g.strokeStyle='#3a6b5e'; g.lineWidth=3; g.stroke();
+  g.fillStyle='#7b918c'; g.font='20px monospace'; g.fillText('光照通道 · 中心点光', cx-R, cy+R+40);
+}
+
+/* ───── 基因库 ───── */
+const genomes = [
+  {n:'食光大虫', m:40, kb:'47.6 KB', d:'光合 + 鞭毛，长链巡游型'},
+  {n:'Starter Fish', m:29, kb:'33.5 KB', d:'链式个体，光合供能'},
+  {n:'9XNUKE', m:16, kb:'19.1 KB', d:'高密度爆发，短周期'},
+  {n:'掠食者 α', m:22, kb:'26.8 KB', d:'掠食细胞打头，靠捕食扩张'},
+  {n:'珊瑚 3 型', m:34, kb:'41.2 KB', d:'三角 + 矩形混合，贴壁生长'},
+  {n:'自噬环', m:12, kb:'14.3 KB', d:'环状连接，中心空腔'},
+];
+function drawThumbs(){
+  const wrap = document.getElementById('gcards');
+  if(wrap.dataset.done) return;
+  wrap.dataset.done = '1';
+  genomes.forEach((gm,idx)=>{
+    const card = document.createElement('div'); card.className='gcard';
+    card.innerHTML = `<div class="gthumb"><canvas width="172" height="172"></canvas></div>
+      <div class="ginfo">
+        <div class="kb">${gm.kb}</div>
+        <div class="nm">${gm.n}</div>
+        <div class="meta">模式 ${gm.m}</div>
+        <div class="desc">${gm.d}</div>
+      </div>`;
+    wrap.appendChild(card);
+    const c = card.querySelector('canvas'), g=c.getContext('2d');
+    let s3 = 11 + idx*97;
+    for(let i=0;i<26;i++){
+      s3=(s3*16807)%2147483647;
+      const x=20+ (s3/2147483647)*132;
+      s3=(s3*16807)%2147483647;
+      const y=20+ (s3/2147483647)*132;
+      const r=5+ (s3%7);
+      g.beginPath(); g.arc(x,y,r,0,7);
+      g.fillStyle = i%4===0 ? 'rgba(201,168,106,.8)' : 'rgba(143,214,191,.75)'; g.fill();
+      g.strokeStyle='rgba(0,0,0,.35)'; g.lineWidth=1.5; g.stroke();
+    }
+  });
+}
+
+/* ───── 初始化 ───── */
+document.getElementById('mmToggle').addEventListener('click', function(){
+  const w = document.getElementById('mmWin');
+  w.classList.toggle('hide');
+  this.classList.toggle('on', !w.classList.contains('hide'));
+});
+drawMinimap('mmStage'); drawSandbox(); drawSpark(); drawPreview(); drawThumbs();
+let rz = 0;
+window.addEventListener('resize', ()=>{
+  clearTimeout(rz);
+  rz = setTimeout(()=>{ drawPreview(); drawDish(); drawSub(); drawSandbox(); }, 120);
+});
+</script>
+</body>
+</html>

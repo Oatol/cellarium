@@ -4,6 +4,8 @@ extends Node2D
 
 const FrameProfiler: RefCounted = preload("res://scripts/system/FrameProfiler.gd")
 const WorkerSimEngineScript: RefCounted = preload("res://scripts/system/WorkerSimEngine.gd")
+## v0.91.0：全局 UI 主题。挂到 root.theme 后所有 Control 继承，统一面板/按钮/滑块/滚动条。
+const UI_THEME_SCRIPT: Script = preload("res://scripts/ui/UiTheme.gd")
 
 ## v0.58.0：工具快捷键。键位真源是 `ToolCatalog.tools()[].key`，这里只做 keycode → key 的映射。
 ## 不含 1/2/3/4 —— 那几个留给倍速（§6.5）；`SmokeTest` 断言两边逐条对齐，
@@ -50,6 +52,8 @@ var _pointer_dragging: bool = false
 var _last_drag_world: Vector2 = Vector2.ZERO
 
 func _ready() -> void:
+	# v0.91.0：先把主题挂上，再让各面板自己 _ready 时就能继承到（root.theme 会实时下发）。
+	get_tree().root.theme = UI_THEME_SCRIPT.call("build") as Theme
 	tick_core = get_node_or_null(tick_core_path)
 	command_bus = get_node_or_null(command_bus_path)
 	environment_manager = get_node_or_null(environment_path)

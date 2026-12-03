@@ -4,6 +4,66 @@
 
 ---
 
+## v0.91.0 — UI 统一：全局主题 + 小地图 + 编辑器三栏（2026-12-03）
+
+**类型**：纯呈现层。新增 `UiTheme.gd` / `Minimap.gd`，改 `Main` / `DevEditorPanel` /
+`main.tscn`。**不动模拟、不动 state hash**。
+
+### 1. 全局主题（之前是几套风格拼起来的）
+
+只有 `DevEditorPanel` 有自己的 StyleBox，其余面板（顶栏 / 工具坞 / 环境设置 / 显微镜 /
+倍速 / 分析 / 小地图）全落在 Godot 默认主题上 —— 灰底、圆角、字号都不一致。
+
+新增 `scripts/ui/UiTheme.gd`，把设计稿的 token 做成一个 `Theme`，在 `Main._ready()`
+挂到 `get_tree().root.theme`，所有 Control（含代码里 `new()` 出来的）一次性继承：
+
+| token | 值 |
+| --- | --- |
+| 面板 / 次级 / 三级 | `#0c1513` / `#101b18` / `#16241f` |
+| 描边 | `#1d2f2a` / `#27403a` |
+| 强调 | `#5ce0c0` |
+| 文字 / 次要 | `#dbe9e5` / `#7b918c` |
+
+覆盖 PanelContainer / Panel / Button（含 OptionButton、CheckBox 回退）/
+LineEdit / SpinBox / HSlider（含运行时生成的圆形 grabber）/ 滚动条 / PopupMenu /
+Tooltip。滑块抓取点用 `Image.create` 现画，避免默认主题那个偏亮的白点。
+
+### 2. 小地图（之前是空面板）
+
+`UI/Minimap` 原来只有 `PanelChrome` 给的标题栏，没有内容。新增 `Minimap.gd`：
+
+- 真接 `CellArray`：画皿底 + 边界 + 细胞散点（按 `CellVisualCatalog.role_color` 上色）
+- **当前视野框**：由 `camera.zoom` 与视口尺寸反算，`zoom` 越大框越小
+- **点击跳转**：画布坐标 → 世界坐标，钳在皿内后设 `camera.position`
+- **滚轮缩放**：走 `CameraController.zoom_at`，沿用它的 `min_zoom 0.6 / max_zoom 8`
+- **拖动 / 关闭**：复用 `PanelChrome` 的标题栏，不重复实现
+- 重绘节流 10 帧一次（≈6 Hz），并限制最多 2400 个点（超过按步长抽样），
+  8000 细胞也不会变成渲染热点
+
+节点挪到左下角（`anchors_preset = 2`，`12..208 × -300..-40`）。
+
+### 3. 编辑器三栏重排
+
+之前：左栏塞了模板 + 预览 + 基因槽 + 分化程序 + 神经权重（要滚到底），
+中栏只有八性状（一大片空白），右栏是全部模式参数。
+
+现在：
+
+| 栏 | 内容 |
+| --- | --- |
+| 左 232px | **模式槽**（提到最上）+ 模板/检查 + 基因槽 + 分化程序 + GNP1 指令参数 |
+| 中 自适应 | **发育预览**（固定 280 高）+ **神经权重**（最小 320，纵向撑满） |
+| 右 348px | **八性状** + 全部模式参数（规模/类型/子代/分裂/表型/物理） |
+
+八性状从"占满中栏的竖排"变成右栏顶部的一块，中栏让给预览与神经图。
+
+### 闸门
+
+`SmokeTest SCRIPTS=126 FAILURES=0`（`UiTheme` / `Minimap` 已登记 `SCRIPT_MANIFEST`）。
+headless 启动主场景 60 帧无脚本错误。**配色与布局本身 headless 验不了**，需开窗口确认。
+
+---
+
 ## v0.90.0 — 食物改为有限实体（Cell Lab 的 Food[] 方法）（2026-12-03）
 
 **类型**：核心机制变更。改原生 `cell_metabolism.cpp`、`EnvironmentManager`、

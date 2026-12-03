@@ -52,6 +52,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://scripts/rendering/FoodLayer.gd",
 	"res://scripts/rendering/SelectionLayer.gd",
 	"res://scripts/ui/GameHUD.gd",
+	"res://scripts/ui/UiTheme.gd",
+	"res://scripts/ui/Minimap.gd",
 	"res://scripts/ui/SemanticRegistry.gd",
 	"res://scripts/agent/AgentBridge.gd",
 	"res://tools/GpuSamplingTest.gd",
