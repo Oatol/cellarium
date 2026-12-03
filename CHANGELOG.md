@@ -4,6 +4,67 @@
 
 ---
 
+## v0.90.0 — 食物改为有限实体（Cell Lab 的 Food[] 方法）（2026-12-03）
+
+**类型**：核心机制变更。改原生 `cell_metabolism.cpp`、`EnvironmentManager`、
+`OrganismManager`、新增 `FoodIntake.gd`。**改 state hash**，`GNP1` 不动。
+
+### 问题：吞噬细胞指数繁殖
+
+`consume()` 确实从营养场扣值，但**注入量是消耗量的上千倍**：
+
+| 注入源 | 每 tick |
+| --- | --- |
+| `apply_nutrient_sources`（随机团块） | 0.8 |
+| `apply_food_sources`（6 个固定源） | 6 × 0.05 = 0.3 |
+| **合计** | **≈ 1.1** |
+
+一个吞噬细胞在 nutrient=1.0 时只吃 `0.00075 / tick` —— 1.1 够 **1400 个细胞**吃。
+而且营养场没有上限钳制，源附近会堆到远超 1.0，摄取又是线性的。所以「食堂永远满」。
+
+### 改法：颗粒才是能量真相
+
+Cell Lab 的食物是**离散、有限**的 `Food[]`：细胞接触时把颗粒质量吃进能量，吃完就没。
+本项目已有 `FoodStore`（128 定长池、带质量、线性衰减），但此前只当视图。现在把它变成权威：
+
+1. **异养型（受精卵 / 吞噬）不再从营养场取能**（原生与 GDScript 同步）。
+   `consume_cells` 只剩硝化细胞（信号通道）。
+2. 新增 `FoodIntake.gd`：按食物 index 升序，用 `CellPhysics.build_spatial_hash` 找
+   接触范围内的异养细胞，把颗粒质量按每 tick 需求（异养基率 × dt，吞噬 ×1.8）抽走，
+   直接加进能量。**颗粒质量与能量 1:1**（`FoodIntakeProbe` 逐位核对）。
+3. 营养场退化为「颗粒散发的气味」：每 tick 每个颗粒注入 `food_smell_rate`，
+   **只供趋化输入，不供能**。
+4. 投放改间隔：新增 `food_spawn_interval`（默认 6 tick）与 `food_source_interval`
+   （默认 30 tick），不再每 tick 倒一堆。
+
+### 实测
+
+16 个吞噬细胞、默认参数跑 6000 tick：
+
+| tick | 3000 | 3600 | 4200 | 4800 | 5400 | 6000 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 细胞 | 541 | 690 | 820 | 824 | 807 | **763** |
+
+**在 ~800 收敛并开始回落**（食物池稳定在 128 个颗粒、总质量 22–66 之间振荡），
+不再一路顶到容量上限。
+
+### 闸门
+
+- 新增 `FoodIntakeProbe`（6 项）：颗粒质量下降 == 细胞能量上升；只灌营养场不涨能量；
+  颗粒吃完后不再供能；无食物时异养细胞净能量为负。
+- `CellTypeProbe` 改为「吃颗粒」口径（11 项）：受精卵 0.000833、吞噬 0.0015（1.8×）、
+  无食物时受精卵 0。
+- `SmokeTest SCRIPTS=124 FAILURES=0`、`NativeParityProbe OK`。
+- 一处「分裂/连接上限」用例改为每 tick 补能量 —— 它验的是分裂几何，不该绑在食物上。
+
+### 一个坑
+
+`_energy_flow["production"]` 是 `PackedFloat64Array`，我先按 `PackedFloat32Array` 取，
+运行时报 `Invalid cast` 且**整段跳过**（表现为「吃了食物但能量不涨」）。
+**新增能量流埋点先确认数组类型，改完写回字典**（Packed 是值类型）。
+
+---
+
 ## v0.89.0 — 细胞质上色 + 皿底取 Cell Lab 环境色（2026-12-03）
 
 **类型**：纯呈现。改原生 `cell_render_cache.cpp`、`CellPolygonBatchRenderer.gd`、

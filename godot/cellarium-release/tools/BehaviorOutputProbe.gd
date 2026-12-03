@@ -72,17 +72,18 @@ func _check_phagocytosis() -> void:
 		var environment: Node = w["environment"]
 		var cells: RefCounted = manager.get("cells") as RefCounted
 		var genome: RefCounted = _make_genome()
-		manager.call("register_zygote", 1, 0, -1, genome, Vector2.ZERO, 0.5, 0)
+		# 初始能量必须低于 CELL_ENERGY_MAX(0.36)，否则每 tick 被钳回上限，
+		# 增量恒为负、两档都一样 —— 断言会「因为都等于 -0.14」而假通过。
+		manager.call("register_zygote", 1, 0, -1, genome, Vector2.ZERO, 0.1, 0)
 		var intents: PackedFloat32Array = cells.get("behavior_intents")
 		intents[0 * 6 + 3] = boost
 		cells.set("behavior_intents", intents)
+		# v0.90.0：异养型改吃食物颗粒 —— 放一个颗粒，直接驱动 `_apply_food_intake`。
+		var store: RefCounted = environment.get("food_store") as RefCounted
+		store.call("spawn", Vector2.ZERO, 1.0)
 		var before: float = float((cells.get("cell_energy") as PackedFloat32Array)[0])
 		for _tick in range(30):
-			environment.call("begin_field_sampling_indexed",
-				manager.call("_field_sample_positions") as Array,
-				manager.call("_field_sample_cell_indices") as Array)
-			manager.call("_apply_environment_metabolism", TICK_DT)
-			environment.call("advance_field_tick")
+			manager.call("_apply_food_intake", TICK_DT)
 		var after: float = float((cells.get("cell_energy") as PackedFloat32Array)[0])
 		gains.append(after - before)
 		manager.free()

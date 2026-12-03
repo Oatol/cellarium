@@ -214,7 +214,7 @@ func _process(_delta: float) -> void:
 	# GPU 场降级为视觉层：按帧推进一次，不再参与权威 state hash / 回放。
 	if environment_manager != null and worker_visual_field_enabled:
 		environment_manager.call("apply_nutrient_sources", get_worker_tick())
-		environment_manager.call("apply_food_sources")
+		environment_manager.call("apply_food_sources", get_worker_tick())
 		environment_manager.call("advance_food_entities", _delta)
 		environment_manager.call("advance_field_tick")
 	if tick_core != null:
@@ -254,7 +254,7 @@ func _on_tick_advanced(tick_index: int) -> void:
 		# v0.13.0：Macro 式营养源按 tick 确定型投放，再进入场扩散。
 		environment_manager.call("apply_nutrient_sources", tick_index)
 		# v0.60：固定食物中心，与随机团块互补。
-		environment_manager.call("apply_food_sources")
+		environment_manager.call("apply_food_sources", tick_index)
 		environment_manager.call("advance_food_entities", 1.0 / 60.0)
 		environment_manager.call("advance_field_tick")
 	FrameProfiler.tick_end()

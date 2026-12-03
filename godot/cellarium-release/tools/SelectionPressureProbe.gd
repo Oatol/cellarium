@@ -65,7 +65,11 @@ func _initialize() -> void:
 	var curve: Array[String] = []
 
 	for tick in range(TICKS):
+		# v0.90.0：异养型改吃食物颗粒，探针必须自己投放食物，否则整群饿死。
+		environment.call("apply_nutrient_sources", tick)
+		environment.call("apply_food_sources", tick)
 		manager.call("advance_physics_tick", 1.0 / 60.0)
+		environment.call("advance_food_entities", 1.0 / 60.0)
 		environment.call("advance_field_tick")
 		if (tick + 1) % SAMPLE_EVERY != 0:
 			continue

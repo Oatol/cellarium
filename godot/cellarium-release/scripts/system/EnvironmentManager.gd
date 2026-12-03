@@ -41,6 +41,14 @@ const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 @export_range(0.0, 1.0, 0.01) var light_falloff: float = 0.70
 ## Macro 食物池在本项目映射为五通道营养场源项；不使用全局 RNG。
 @export_range(0.0, 4.0, 0.001) var food_spawn_amount: float = 0.8
+## v0.90.0：食物改成**离散颗粒**（Cell Lab 的 Food[] 方法）后，不再每 tick 投放。
+## 每隔这么多 tick 投放一个质量为 `food_spawn_amount` 的颗粒。
+## 6 tick 一个 = 每秒 10 个 × 0.8 质量 ≈ 8 质量/秒，够 ~160 个异养细胞吃。
+@export_range(1, 600, 1) var food_spawn_interval: int = 6
+## 颗粒每 tick 往营养场散发的气味量。营养场现在**只供趋化**，不再供能。
+@export_range(0.0, 0.2, 0.0005) var food_smell_rate: float = 0.004
+## 固定食物中心的投放间隔（tick）。
+@export_range(1, 600, 1) var food_source_interval: int = 30
 @export_range(0, 8, 1) var food_lump_radius: int = 2
 @export_range(0.0, 1.0, 0.01) var food_layer: float = 0.5
 ## 静态证据字段：Macro 有涂层比例，本项目暂不进物理，仅随快照保存。
@@ -174,36 +182,25 @@ func apply_nutrient_sources(tick_index: int) -> bool:
 	var radial_bias: float = lerpf(0.55, 1.8, clampf(food_layer, 0.0, 1.0))
 	var radial: float = pow(sqrt(radius_seed), radial_bias) * 0.94
 	var source_position: Vector2 = dish_center + Vector2(cos(angle_seed * TAU), sin(angle_seed * TAU)) * dish_radius * radial
-	# v0.14.0：同一确定型投放位置派生一个可见食物实体（只读视图，不写场/能量/hash）。
+	# v0.90.0：颗粒才是能量真相。按间隔投放，不再每 tick 倒一堆。
 	var coating: float = clampf(food_coated_ratio * 0.5 + _hash_unit(tick_index, 0x3c6ef372, 0x2468ace0) * food_coated_ratio, 0.0, 1.0)
-	food_store.call("spawn", source_position, maxf(0.02, food_spawn_amount), coating)
-	var grid: Vector2i = field.call("get_grid_position", source_position)
-	var lump_radius: int = maxi(0, food_lump_radius)
-	var offsets: Array[Vector2i] = []
-	var weights: Array[float] = []
-	var total_weight: float = 0.0
-	for dy in range(-lump_radius, lump_radius + 1):
-		for dx in range(-lump_radius, lump_radius + 1):
-			var distance_sq: int = dx * dx + dy * dy
-			if distance_sq > lump_radius * lump_radius:
-				continue
-			var weight: float = 1.0 / float(1 + distance_sq)
-			offsets.append(Vector2i(dx, dy))
-			weights.append(weight)
-			total_weight += weight
-	if total_weight <= 0.0:
-		return false
-	for index in range(offsets.size()):
-		var offset: Vector2i = offsets[index]
-		field.call("add_source", FIELD_SCRIPT.CHANNEL_NUTRIENT,
-			grid.x + offset.x, grid.y + offset.y,
-			food_spawn_amount * weights[index] / total_weight)
+	if food_spawn_interval > 0 and tick_index % food_spawn_interval == 0:
+		food_store.call("spawn", source_position, maxf(0.02, food_spawn_amount), coating)
+	# 气味：每 tick 由**所有存活颗粒**散发一点，供趋化输入。细胞不再从这里取能，
+	# 所以这条通道只影响「找不找得到食物」，不影响「吃了多少」。
+	if food_smell_rate > 0.0:
+		var active: int = int(food_store.call("active_count"))
+		for food_index in range(active):
+			var food_position: Vector2 = food_store.call("get_position", food_index) as Vector2
+			var smell_grid: Vector2i = field.call("get_grid_position", food_position) as Vector2i
+			field.call("add_source", FIELD_SCRIPT.CHANNEL_NUTRIENT,
+				smell_grid.x, smell_grid.y, food_smell_rate)
 	return true
 
 ## v0.60：固定食物中心。count 个中心沿半径为 ring·dish_radius 的圆均匀分布，
 ## 每 tick 向 radius 范围内按 1/(1+d²) 注入 food_source_rate（权重已归一化，总量恒定）。
 ## 与随机团块互补：随机团块给「偶遇」，固定中心给「可学习的稳定目标」。
-func apply_food_sources() -> bool:
+func apply_food_sources(tick_index: int = 0) -> bool:
 	if food_source_count <= 0 or food_source_rate <= 0.0 or field == null:
 		return false
 	var resolution: int = int(field.get("resolution"))
@@ -225,15 +222,13 @@ func apply_food_sources() -> bool:
 			total_weight += weight
 	if total_weight <= 0.0:
 		return false
+	# v0.90.0：固定中心同样改成投放**颗粒**（原来是往营养场灌）。
+	if food_source_interval > 0 and tick_index % food_source_interval != 0:
+		return true
 	for source_index in range(food_source_count):
 		var angle: float = TAU * float(source_index) / float(food_source_count)
 		var position: Vector2 = dish_center + Vector2(cos(angle), sin(angle)) * dish_radius * food_source_ring
-		var grid: Vector2i = field.call("get_grid_position", position) as Vector2i
-		for index in range(offsets.size()):
-			var offset: Vector2i = offsets[index]
-			field.call("add_source", FIELD_SCRIPT.CHANNEL_NUTRIENT,
-				grid.x + offset.x, grid.y + offset.y,
-				food_source_rate * weights[index] / total_weight)
+		food_store.call("spawn", position, maxf(0.02, food_source_rate * 8.0), 0.0)
 	return true
 
 func get_food_store() -> RefCounted:

@@ -159,20 +159,16 @@ Dictionary CellMetabolism::compute_environment_batch(
 
 		const int cell_type = static_cast<int>(types[cell_index]);
 		double food_gain = 0.0;
-		if (has_fields && cell_type == CELL_TYPE_ZYGOTE) {
-			food_gain = max0(static_cast<double>(fields_flat[field_offset]))
-					* heterotrophic_intake_rate * feeding_factor * resp.efficiency * dt;
-		} else if (has_fields && cell_type == CELL_TYPE_PHOTOCYTE) {
+		// v0.90.0：异养型（受精卵 / 吞噬）**不再从营养场取能** —— 改吃食物颗粒
+		// （`FoodIntake.gd`，Cell Lab 的 Food[] 方法）。营养场只作为颗粒散发的气味，
+		// 供趋化输入。原来每 tick 往场里注入 1.1 单位（≈1400 个细胞的饭量），
+		// 吞噬细胞等于在无限自助餐上，必然指数繁殖。
+		if (has_fields && cell_type == CELL_TYPE_PHOTOCYTE) {
 			food_gain = max0(static_cast<double>(fields_flat[field_offset + 3]))
 					* photosynthetic_intake_rate * light_factor * dt;
 		} else if (has_fields && cell_type == CELL_TYPE_NITROCYTE) {
 			food_gain = max0(static_cast<double>(fields_flat[field_offset + 4]))
 					* chemotrophic_intake_rate * feeding_factor * dt;
-		} else if (has_fields && cell_type == CELL_TYPE_PHAGOCYTE) {
-			// v0.88.0：吞噬细胞 = 专职腐食，营养场摄取倍率高于受精卵。
-			food_gain = max0(static_cast<double>(fields_flat[field_offset]))
-					* heterotrophic_intake_rate * kPhagocyteIntakeScale
-					* feeding_factor * resp.efficiency * dt;
 		} else if (has_fields && cell_type == CELL_TYPE_DEVOROCYTE) {
 			// v0.88.0：掠食细胞靠光合只能勉强维持（0.4×），主要能量来自捕食。
 			food_gain = max0(static_cast<double>(fields_flat[field_offset + 3]))
@@ -184,9 +180,8 @@ Dictionary CellMetabolism::compute_environment_batch(
 		// v0.84.0：光养**不**消耗光照 —— 与 Cell Lab 一致（分析文档 §45：光合分支
 		// 不调用 consume，开销为零）。曾试过自遮蔽，但每 tick 要 8000 次 GDScript
 		// 跨对象调用 + 全通道 duplicate，代价远超收益，已回退。
-		if (food_gain > 0.0
-				&& (cell_type == CELL_TYPE_ZYGOTE || cell_type == CELL_TYPE_NITROCYTE
-						|| cell_type == CELL_TYPE_PHAGOCYTE)) {
+		// v0.90.0：只有硝化细胞还从场里取（信号通道）。异养型改吃颗粒，不再进候选表。
+		if (food_gain > 0.0 && cell_type == CELL_TYPE_NITROCYTE) {
 			consume_cells.push_back(cell_index);
 		}
 

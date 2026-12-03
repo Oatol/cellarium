@@ -69,34 +69,42 @@ func _free(ctx: Dictionary) -> void:
 	(ctx["environment"] as Node).free()
 
 ## 跑一 tick，返回能量增量。
-func _intake_delta(type_id: int) -> float:
+## 跑一 tick，返回能量增量。`with_food` 决定是否在细胞脚下放一个食物颗粒。
+func _intake_delta(type_id: int, with_food: bool = false) -> float:
 	var ctx: Dictionary = _single(type_id)
 	var manager: Node = ctx["manager"]
 	var cells: RefCounted = ctx["cells"]
 	var energies: PackedFloat32Array = cells.get("cell_energy")
 	energies[0] = 0.1
 	cells.set("cell_energy", energies)
+	if with_food:
+		var store: RefCounted = (ctx["environment"] as Node).get("food_store") as RefCounted
+		store.call("spawn", Vector2.ZERO, 0.8)
 	manager.call("advance_physics_tick", DT)
 	var after: float = float((cells.get("cell_energy") as PackedFloat32Array)[0])
 	_free(ctx)
 	return after - 0.1
 
 func _test_intake() -> void:
-	var zygote: float = _intake_delta(TYPE_ZYGOTE)
+	# v0.90.0：异养型改吃食物颗粒（Cell Lab Food[]），不再从营养场取能。
+	var zygote: float = _intake_delta(TYPE_ZYGOTE, true)
+	var zygote_no_food: float = _intake_delta(TYPE_ZYGOTE, false)
 	var photo: float = _intake_delta(TYPE_PHOTOCYTE)
-	var phago: float = _intake_delta(TYPE_PHAGOCYTE)
+	var phago: float = _intake_delta(TYPE_PHAGOCYTE, true)
 	var devoro: float = _intake_delta(TYPE_DEVOROCYTE)
-	var flagella: float = _intake_delta(TYPE_FLAGELLOCYTE)
-	print("CELL_TYPE: intake zygote=%.8f photo=%.8f phago=%.8f devoro=%.8f flagella=%.8f" % [
-		zygote, photo, phago, devoro, flagella])
-	_check(zygote > 0.0, "zygote must gain from the nutrient field")
+	var flagella: float = _intake_delta(TYPE_FLAGELLOCYTE, true)
+	print("CELL_TYPE: intake zygote=%.8f zygote_no_food=%.8f photo=%.8f phago=%.8f devoro=%.8f flagella=%.8f" % [
+		zygote, zygote_no_food, photo, phago, devoro, flagella])
+	_check(zygote > 0.0, "zygote must gain from a food particle")
+	_check(absf(zygote_no_food) < 1e-7,
+		"zygote must gain nothing from the nutrient field alone (got %.9f)" % zygote_no_food)
 	_check(photo > 0.0, "photocyte must gain from the light field")
 	_check(phago > zygote * 1.5,
-		"phagocyte intake must beat zygote (phago=%.8f zygote=%.8f)" % [phago, zygote])
+		"phagocyte food intake must beat zygote (phago=%.8f zygote=%.8f)" % [phago, zygote])
 	_check(devoro > 0.0 and devoro < photo * 0.6,
 		"devorocyte light intake must be weak but non-zero (devoro=%.8f photo=%.8f)" % [devoro, photo])
 	_check(absf(flagella) < 1e-7,
-		"flagellocyte must not take anything from fields (got %.9f)" % flagella)
+		"flagellocyte must not eat food (got %.9f)" % flagella)
 
 ## 捕食：掠食细胞在**没有任何攻击意图**时也必须攻击；角质猎物被抽取更少。
 func _predation_drain(predator_type: int, prey_type: int) -> float:

@@ -118,6 +118,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/TraitEffectProbe.gd",
 	# v0.88.0：细胞类型必须有真实功能差异（营养级 / 护甲 / 机动）。
 	"res://tools/CellTypeProbe.gd",
+	# v0.90.0：食物必须是有限实体（颗粒质量即能量，吃完消失，营养场不再供能）。
+	"res://tools/FoodIntakeProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -4330,7 +4332,15 @@ func _check_v0160_runtime_phenotype() -> bool:
 		push_error("SmokeTest: visual rest radius API must stay compatible")
 		instance.queue_free(); view.queue_free(); return false
 	view.queue_free()
+	# v0.90.0：异养型改吃食物颗粒后，无食物环境下不会自然攒够分裂能量。
+	# 本用例验的是**分裂与连接上限**，不是能量平衡，所以每 tick 补满存活细胞能量。
 	for step_index in range(240):
+		var top_up: PackedFloat32Array = cells.get("cell_energy")
+		var alive_now: PackedByteArray = cells.get("cell_alive")
+		for top_index in range(top_up.size()):
+			if alive_now[top_index] != 0:
+				top_up[top_index] = 0.36
+		cells.set("cell_energy", top_up)
 		manager.call("advance_physics_tick", 1.0 / 60.0)
 	var link_counts: PackedByteArray = cells.get("cell_link_count")
 	var max_seen: int = 0

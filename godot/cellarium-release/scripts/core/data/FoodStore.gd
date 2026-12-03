@@ -56,6 +56,17 @@ func spawn(position: Vector2, mass: float, coating: float = 0.0) -> int:
 	_active_count += 1
 	return index
 
+## v0.90.0：细胞直接吃颗粒（Cell Lab 的 Food[] 方法）。返回真正被吃掉的量。
+## **不在这里删除**：质量归零后交给 `advance()` 统一回收 —— 在遍历中途换位会让
+## 后续索引错位（池尾交换把元素搬到当前槽）。
+func drain(index: int, amount: float) -> float:
+	if index < 0 or index >= _active_count or amount <= 0.0 or not is_finite(amount):
+		return 0.0
+	var available: float = maxf(0.0, _mass[index])
+	var taken: float = minf(available, amount)
+	_mass[index] = available - taken
+	return taken
+
 ## 每 tick 质量衰减；<=0 时与池尾交换并收缩 active count（Cell Lab y2(double) 方法）。
 func advance(dt: float) -> int:
 	var removed: int = 0

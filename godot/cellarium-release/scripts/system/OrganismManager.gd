@@ -9,6 +9,11 @@ const CELL_METABOLISM_SCRIPT: Script = preload("res://scripts/system/CellMetabol
 const CELL_BEHAVIOR_SCRIPT: Script = preload("res://scripts/system/CellBehavior.gd")
 const RESPIRATION_RULES_SCRIPT: Script = preload("res://scripts/system/RespirationRules.gd")
 const PREDATION_SCRIPT: Script = preload("res://scripts/system/Predation.gd")
+## v0.90.0：食物实体摄取（Cell Lab Food[] 方法）。
+const FOOD_INTAKE_SCRIPT: Script = preload("res://scripts/system/FoodIntake.gd")
+## 吃食物时的接触距离 = 细胞半径 × 该系数。必须大于一个食物颗粒的视觉半径，
+## 否则细胞看着已经贴上却吃不到（与前瞻距离踩过的是同一类坑）。
+const FOOD_INTAKE_REACH_RATIO: float = 1.8
 const ENERGY_LEDGER_SCRIPT: Script = preload("res://scripts/system/EnergyLedger.gd")
 const MUTATION_SCRIPT: Script = preload("res://scripts/system/Mutation.gd")
 const SPECIES_SCRIPT: Script = preload("res://scripts/system/SpeciesSystem.gd")
@@ -766,6 +771,9 @@ func advance_physics_tick(dt: float) -> void:
 	perf_probe.call("begin", "metab_env")
 	_apply_environment_metabolism(dt)
 	perf_probe.call("end", "metab_env")
+	perf_probe.call("begin", "metab_food")
+	_apply_food_intake(dt)
+	perf_probe.call("end", "metab_food")
 	perf_probe.call("begin", "metab_radius")
 	_apply_energy_radius_relaxation(dt)
 	perf_probe.call("end", "metab_radius")
@@ -1078,6 +1086,40 @@ func _compute_base_metabolism_range(first: int, last: int, dt: float, _energies:
 				mult = float(org_metabolism[org])
 		deltas[cell_index] = -base_metabolic_cost * mult * dt
 
+## v0.90.0：异养细胞从**食物颗粒**取能（Cell Lab 的 Food[] 方法），不再从营养场取。
+## 营养场退化为「颗粒散发的气味」，只供趋化输入，不供能 —— 这是「食物有限」的前提。
+func _apply_food_intake(dt: float) -> void:
+	if environment_manager == null or dt <= 0.0:
+		return
+	if not environment_manager.has_method("get_food_store"):
+		return
+	var food_store: RefCounted = environment_manager.call("get_food_store") as RefCounted
+	if food_store == null:
+		return
+	var batch: Dictionary = FOOD_INTAKE_SCRIPT.call("apply", cells, food_store, CELL_PHYSICS_SCRIPT,
+		dt, heterotrophic_intake_rate, PHAGOCYTE_INTAKE_SCALE, cell_radius * FOOD_INTAKE_REACH_RATIO)
+	var gains: PackedFloat32Array = batch.get("gains", PackedFloat32Array()) as PackedFloat32Array
+	if gains.is_empty():
+		return
+	var energies: PackedFloat32Array = cells.get("cell_energy")
+	var alive: PackedByteArray = cells.get("cell_alive")
+	var count: int = mini(gains.size(), energies.size())
+	# `_energy_flow` 里存的是 PackedFloat64Array，且是**值类型** —— 改完必须写回字典。
+	var produced: PackedFloat64Array = _energy_flow.get("production", PackedFloat64Array()) as PackedFloat64Array
+	var produced_size: int = produced.size()
+	var changed: bool = false
+	for cell_index in range(count):
+		var gain: float = float(gains[cell_index])
+		if gain <= 0.0 or alive[cell_index] == 0:
+			continue
+		energies[cell_index] = minf(CELL_ENERGY_MAX, float(energies[cell_index]) + gain)
+		if cell_index < produced_size:
+			produced[cell_index] = float(produced[cell_index]) + gain
+		changed = true
+	if changed:
+		cells.set("cell_energy", energies)
+		_energy_flow["production"] = produced
+
 func _apply_environment_metabolism(dt: float) -> void:
 	## v0.30.0：场采样已是扁平缓冲 + cell_index 索引，无需每细胞 PackedFloat32Array 快照，
 	## 也不再为该步开 WorkerThreadPool 任务；静态分区的代谢主循环仍在 _apply_base_metabolism。
@@ -1159,10 +1201,8 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 			var cell_index: int = consume_cells[order]
 			var request: float = float(food_gains[cell_index])
 			var position: Vector2 = Vector2(positions[cell_index], positions_y[cell_index])
-			if types[cell_index] == CELL_TYPE_ZYGOTE or types[cell_index] == CELL_TYPE_PHAGOCYTE:
-				consume_amounts[order] = float(environment_manager.call("consume_nutrient", position, request))
-			else:
-				consume_amounts[order] = float(environment_manager.call("consume_signal", position, request))
+			# v0.90.0：异养型改吃食物颗粒，只剩硝化细胞从信号通道取。
+			consume_amounts[order] = float(environment_manager.call("consume_signal", position, request))
 		perf_probe.call("end", "metab_env_consume")
 		perf_probe.call("begin", "metab_env_outcome")
 		# v0.49.0：逐细胞能量/能量流/健康更新 + 账本分组整段下沉 C++。原 GDScript 循环
@@ -1205,23 +1245,17 @@ func _apply_environment_metabolism_ranges(dt: float, field_samples: PackedFloat3
 			var feeding_factor: float = (0.25 + 1.5 * float(priority_values[org_id])) * feeding_boost
 			var light_factor: float = 1.75 - 1.5 * float(priority_values[org_id])
 			var food_gain: float = 0.0
-			if types[cell_index] == CELL_TYPE_ZYGOTE:
-				food_gain = maxf(0.0, float(field_samples[field_offset])) * heterotrophic_intake_rate * feeding_factor * float(respiration.get("efficiency", 0.0)) * dt if has_fields else 0.0
-			elif types[cell_index] == CELL_TYPE_PHOTOCYTE:
+			# v0.90.0：异养型不再从营养场取能，改吃食物颗粒（`_apply_food_intake`）。
+			if types[cell_index] == CELL_TYPE_PHOTOCYTE:
 				food_gain = maxf(0.0, float(field_samples[field_offset + 3])) * photosynthetic_intake_rate * light_factor * dt if has_fields else 0.0
 			elif types[cell_index] == CELL_TYPE_NITROCYTE:
 				food_gain = maxf(0.0, float(field_samples[field_offset + 4])) * chemotrophic_intake_rate * feeding_factor * dt if has_fields else 0.0
-			elif types[cell_index] == CELL_TYPE_PHAGOCYTE:
-				# v0.88.0：吞噬细胞 = 专职腐食，营养场摄取倍率高于受精卵。
-				food_gain = maxf(0.0, float(field_samples[field_offset])) * heterotrophic_intake_rate * PHAGOCYTE_INTAKE_SCALE * feeding_factor * float(respiration.get("efficiency", 0.0)) * dt if has_fields else 0.0
 			elif types[cell_index] == CELL_TYPE_DEVOROCYTE:
 				# v0.88.0：掠食细胞靠光合只能勉强维持，主要能量来自捕食。
 				food_gain = maxf(0.0, float(field_samples[field_offset + 3])) * photosynthetic_intake_rate * DEVOROCYTE_LIGHT_SCALE * light_factor * dt if has_fields else 0.0
 			if food_gain > 0.0:
 				var consumed: float = food_gain
-				if types[cell_index] == CELL_TYPE_ZYGOTE or types[cell_index] == CELL_TYPE_PHAGOCYTE:
-					consumed = float(environment_manager.call("consume_nutrient", Vector2(positions[cell_index], positions_y[cell_index]), food_gain))
-				elif types[cell_index] == CELL_TYPE_NITROCYTE:
+				if types[cell_index] == CELL_TYPE_NITROCYTE:
 					consumed = float(environment_manager.call("consume_signal", Vector2(positions[cell_index], positions_y[cell_index]), food_gain))
 				energies[cell_index] += consumed
 				if consumed != 0.0:
