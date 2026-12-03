@@ -4,8 +4,10 @@ extends ColorRect
 ## 只影响呈现，不改模拟状态。
 
 @export var tick_core_path: NodePath = ^"../../Simulation/TickCore"
-@export var vignette_strength: float = 0.35
-@export var scanline_strength: float = 0.06
+## v0.87.0：0.35 → 0.12。白底上 0.35 的暗角会把四角压成脏灰，
+## 只保留一点景深暗示。
+@export var vignette_strength: float = 0.12
+@export var scanline_strength: float = 0.02
 
 var tick_core: Node = null
 var _enabled: bool = true

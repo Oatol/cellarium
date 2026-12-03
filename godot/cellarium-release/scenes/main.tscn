@@ -242,6 +242,7 @@ offset_bottom = -8.0
 grow_horizontal = 2
 grow_vertical = 0
 text = "cellarium | tick 0 | ready"
+theme_override_colors/font_color = Color(0.13, 0.18, 0.17, 1)
 
 [node name="FeedbackLabel" type="Label" parent="UI/HUD" unique_id=423156354]
 layout_mode = 1
@@ -253,6 +254,7 @@ offset_right = -388.0
 offset_bottom = 84.0
 grow_horizontal = 2
 text = "就绪 · 选择工具后在皿内点击"
+theme_override_colors/font_color = Color(0.13, 0.18, 0.17, 1)
 
 [node name="PerfLabel" type="Label" parent="UI/HUD"]
 layout_mode = 1
@@ -264,6 +266,7 @@ offset_right = -200.0
 offset_bottom = 132.0
 grow_horizontal = 2
 text = "FPS -- | TPS --"
+theme_override_colors/font_color = Color(0.13, 0.18, 0.17, 1)
 
 [node name="SpeedPanel" type="PanelContainer" parent="UI/HUD"]
 layout_mode = 1
