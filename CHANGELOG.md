@@ -4,6 +4,39 @@
 
 ---
 
+## v0.91.2 — 小地图挪到右上角 + 真正可交互（2026-12-03）
+
+**类型**：BUG 修复 + 布局调整。只改 `Minimap.gd`。
+
+### 根因：画布盖住了标题栏
+
+`GameHUD._ready()` 用 `call_deferred("_build_panel_chrome")` **延迟**安装 chrome，
+而 `Minimap._ready()` 里直接 `add_child(_canvas)` —— 那一刻 `ChromeRoot` 还不存在，
+画布成了面板的直接子节点，被 `PanelContainer` 拉满成 200×268：
+
+- 盖住了标题栏 → **拖不动**
+- 尺寸不等于可用区域 → 命中框错位，看着像「点了没用」
+
+### 改法
+
+1. 画布改成 `call_deferred("_attach_canvas")`，等 chrome 装完再挂进 `ChromeRoot`
+   （标题栏下面），兜底才退回面板本身；
+2. 位置改由代码算：`position = (视口宽 − 200 − 12, 96)`，并监听
+   `viewport.size_changed` 跟随窗口；锚点先归零成 `PRESET_TOP_LEFT` 再设 position/size，
+   避免锚点与 offset 互相打架；
+3. **默认位置改右上角** —— 左下角是工具坞 / 显微镜面板的地盘，会互相压住。
+
+### 验证
+
+headless 打印：`panel=(1708, 96) size=200×268`（1920 视口）、`canvas host=ChromeRoot`，
+即右上角、画布已在标题栏之下。
+
+### 闸门
+
+`SmokeTest SCRIPTS=126 FAILURES=0`。
+
+---
+
 ## v0.91.1 — 修编辑器底部空白 + 小地图全功能失效（2026-12-03）
 
 **类型**：BUG 修复。改 `PanelChrome.gd` / `Minimap.gd`。

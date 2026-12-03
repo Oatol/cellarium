@@ -47,17 +47,41 @@ func _ready() -> void:
 	_canvas.name = "MapCanvas"
 	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_canvas.custom_minimum_size = Vector2(180, 180)
+	_canvas.custom_minimum_size = Vector2(0, 180)
 	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_canvas.draw.connect(_on_draw)
 	_canvas.gui_input.connect(_on_canvas_input)
-	# PanelChrome 在 GameHUD._ready 里先装（HUD 在场景里排在小地图前面），
-	# 所以这里优先挂到 ChromeRoot 的 VBox 里，排在标题栏下面。
+	# v0.91.2：GameHUD 用 `call_deferred("_build_panel_chrome")` 延迟安装 chrome，
+	# 所以这里 **不能** 直接 add_child —— 那时 ChromeRoot 还不存在，画布会成为面板的
+	# 直接子节点、铺满整个面板并盖住标题栏（拖不动、尺寸也不对）。同样延迟一帧再挂。
+	call_deferred("_attach_canvas")
+
+## chrome 装完后再挂画布：优先放进 ChromeRoot 的 VBox（标题栏下面），
+## 没有 chrome 时退回面板本身。随后把面板摆到右上角。
+func _attach_canvas() -> void:
+	if _canvas == null:
+		return
 	var host: Node = get_node_or_null("ChromeRoot")
 	if host == null:
 		host = self
-	host.add_child(_canvas)
+	var parent: Node = _canvas.get_parent()
+	if parent != null and parent != host:
+		parent.remove_child(_canvas)
+	if _canvas.get_parent() == null:
+		host.add_child(_canvas)
+	_place_top_right()
+	var viewport: Viewport = get_viewport()
+	if viewport != null and not viewport.size_changed.is_connected(_place_top_right):
+		viewport.size_changed.connect(_place_top_right)
 	_canvas.queue_redraw()
+
+## 右上角：主视图右侧没有工具坞，不会和左下角的工具面板抢位置。
+func _place_top_right() -> void:
+	var viewport_rect: Rect2 = get_viewport_rect()
+	var target_size: Vector2 = Vector2(200, 268)
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	size = target_size
+	position = Vector2(viewport_rect.size.x - target_size.x - 12.0, 96.0)
 
 func _resolve_dish() -> void:
 	if camera != null:
