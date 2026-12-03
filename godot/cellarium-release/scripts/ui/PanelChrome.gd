@@ -50,6 +50,11 @@ func install() -> bool:
 	vbox.add_theme_constant_override("separation", 0)
 	for child in existing:
 		panel.remove_child(child)
+		# v0.91.1：内容必须显式纵向撑满。VBoxContainer 默认只给子节点最小高度，
+		# 原来编辑器内容只占最小高度、下面留一大块空白（v0.91 三栏重排后最小高度变小才暴露）。
+		if child is Control:
+			(child as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			(child as Control).size_flags_vertical = Control.SIZE_EXPAND_FILL
 		vbox.add_child(child)
 
 	_handle = HBoxContainer.new()

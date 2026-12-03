@@ -4,6 +4,45 @@
 
 ---
 
+## v0.91.1 — 修编辑器底部空白 + 小地图全功能失效（2026-12-03）
+
+**类型**：BUG 修复。改 `PanelChrome.gd` / `Minimap.gd`。
+
+### 1. 编辑器下面一大块空白
+
+`PanelChrome.install()` 把面板原有内容搬进新建的 `ChromeRoot`（VBoxContainer）时，
+**没有给内容设扩展标志**。VBoxContainer 默认只给子节点最小高度，所以内容只占
+「最小高度」，剩下的空间全是面板底色。
+
+v0.82 之前看不出来，是因为左栏把预览 + 神经图竖着堆，最小高度本来就接近满屏；
+v0.91 把它们搬到中栏后最小高度骤降，这个一直存在的 bug 才暴露。
+
+修法：搬进 VBox 时对每个 Control 子节点设 `SIZE_EXPAND_FILL`（横 + 纵）。
+**所有面板都受益**，不只编辑器。
+
+### 2. 小地图点击 / 滚轮 / 拖动全部无效
+
+两层原因：
+
+1. `.tscn` 里只写了 `anchors_preset = 2` 却**没有 `layout_mode = 1`**，锚点被忽略，
+   面板落在错误位置、高度只剩最小高度；
+2. 画布因此被压到几十像素，`_on_canvas_input()` 一进来就命中
+   `if radius <= 1.0: return`，**点击和滚轮整段失效**。
+
+修法：
+
+- 位置与尺寸改在 `_ready()` 里用 `set_anchors_preset(PRESET_BOTTOM_LEFT)` +
+  显式 offsets 落实，不再依赖 `.tscn`；
+- 去掉「画布小就直接 return」的判据，半径用 `maxf(1.0, …)` 兜底；
+- 顺手改配色：皿底从 `#0a1512`（和面板底色几乎一样，看着像没画）改成主视图的
+  浅蓝 `#d9d9ff`，边界 `#8f93c4`，视野框改深青 `#2f7f6d`，细胞点压暗一档。
+
+### 闸门
+
+`SmokeTest SCRIPTS=126 FAILURES=0`，headless 启动 60 帧无脚本错误。
+
+---
+
 ## v0.91.0 — UI 统一：全局主题 + 小地图 + 编辑器三栏（2026-12-03）
 
 **类型**：纯呈现层。新增 `UiTheme.gd` / `Minimap.gd`，改 `Main` / `DevEditorPanel` /

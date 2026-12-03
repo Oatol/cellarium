@@ -30,7 +30,15 @@ var _dish_center: Vector2 = Vector2(250, 250)
 var _dish_radius: float = 240.0
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(196, 240)
+	# v0.91.1：位置/尺寸在代码里落实，不依赖 .tscn 的 anchors_preset（缺 layout_mode 时
+	# 锚点会被忽略，面板落到错误位置且高度只剩最小高度，画布被压到几十像素 →
+	# `_on_canvas_input` 一进来就因 radius <= 1 直接 return，表现为「点击/滚轮全无效」）。
+	custom_minimum_size = Vector2(200, 268)
+	set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	offset_left = 12.0
+	offset_right = 12.0 + 200.0
+	offset_bottom = -36.0
+	offset_top = -36.0 - 268.0
 	organism_manager = get_node_or_null(organism_manager_path)
 	environment_manager = get_node_or_null(environment_path)
 	camera = get_node_or_null(camera_path)
@@ -49,6 +57,7 @@ func _ready() -> void:
 	if host == null:
 		host = self
 	host.add_child(_canvas)
+	_canvas.queue_redraw()
 
 func _resolve_dish() -> void:
 	if camera != null:
@@ -70,16 +79,16 @@ func _on_draw() -> void:
 	if size_value.x < 4.0 or size_value.y < 4.0:
 		return
 	var center: Vector2 = size_value * 0.5
-	var radius: float = minf(size_value.x, size_value.y) * 0.5 - 4.0
-	if radius <= 1.0:
-		return
+	var radius: float = maxf(1.0, minf(size_value.x, size_value.y) * 0.5 - 4.0)
 	# 皿底 + 边界
-	_canvas.draw_circle(center, radius, Color("#0a1512"))
-	_canvas.draw_arc(center, radius, 0.0, TAU, 64, Color("#27403a"), 1.5, true)
-	# 视野框（先画，压在细胞下面会看不清，这里放最底）
+	# 皿底跟随主视图的浅蓝（v0.89 起皿内是 #d9d9ff）；原来用 #0a1512 与面板底色几乎
+	# 一样，画出来只剩一个绿框，看着像「什么都没画」。
+	_canvas.draw_circle(center, radius, Color("#d9d9ff"))
+	_canvas.draw_arc(center, radius, 0.0, TAU, 64, Color("#8f93c4"), 1.5, true)
+	# 视野框：浅底上用深青，青绿在白底上会看不见。
 	var view_rect: Rect2 = _view_rect(center, radius)
-	_canvas.draw_rect(view_rect, Color(0.36, 0.88, 0.75, 0.07), true)
-	_canvas.draw_rect(view_rect, Color("#5ce0c0"), false, 1.0)
+	_canvas.draw_rect(view_rect, Color(0.12, 0.35, 0.30, 0.10), true)
+	_canvas.draw_rect(view_rect, Color("#2f7f6d"), false, 1.5)
 	_draw_cells(center, radius)
 
 func _draw_cells(center: Vector2, radius: float) -> void:
@@ -105,7 +114,9 @@ func _draw_cells(center: Vector2, radius: float) -> void:
 			if local.length_squared() <= radius * radius:
 				var type_id: int = int(types[index]) if index < types.size() else 0
 				var color: Color = CELL_VISUAL_SCRIPT.call("role_color", type_id) as Color
-				_canvas.draw_circle(center + local, dot_radius, Color(color.r, color.g, color.b, 0.85))
+				# 浅蓝底上把类型色压暗一档，否则粉彩点在浅底上糊成一片。
+				_canvas.draw_circle(center + local, dot_radius,
+					Color(color.r * 0.72, color.g * 0.72, color.b * 0.72, 0.95))
 		index += stride
 
 ## 当前视野在皿内的矩形（画布坐标）。zoom 越大框越小。
@@ -128,9 +139,8 @@ func _on_canvas_input(event: InputEvent) -> void:
 		return
 	var size_value: Vector2 = _canvas.size
 	var center: Vector2 = size_value * 0.5
-	var radius: float = minf(size_value.x, size_value.y) * 0.5 - 4.0
-	if radius <= 1.0:
-		return
+	# 不再因为画布小就直接 return —— 那会让「点击/滚轮」在面板偏小时整段失效。
+	var radius: float = maxf(1.0, minf(size_value.x, size_value.y) * 0.5 - 4.0)
 	if event is InputEventMouseButton:
 		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
 		if not mouse_button.pressed:
