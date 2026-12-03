@@ -362,10 +362,10 @@ func _rebuild_cache_gdscript() -> void:
 		_outlines.append(outline)
 		_centers.append(center)
 		_radii.append(effective_radius)
-		_body_colors.append(Color(base_color.r, base_color.g, base_color.b, 0.30 * vitality + 0.10))
+		# v0.89.0：与原生 `cell_render_cache.cpp` 逐位同式（RenderCacheParityProbe 比颜色）。
+		_body_colors.append(Color(base_color.r, base_color.g, base_color.b, 0.80 * vitality + 0.12))
 		_outline_colors.append(Color(
-			minf(base_color.r * 1.35, 1.0), minf(base_color.g * 1.35, 1.0),
-			minf(base_color.b * 1.35, 1.0), 0.95
+			base_color.r * 0.58, base_color.g * 0.58, base_color.b * 0.58, 0.95
 		))
 		_nucleus_colors.append(Color(0.08, 0.16, 0.15, 0.85 * vitality))
 	_active_count = _polygons.size()

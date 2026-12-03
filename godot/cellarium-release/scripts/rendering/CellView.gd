@@ -95,12 +95,13 @@ func apply_cell(
 func _apply_vitality(vitality: float) -> void:
 	var color_value: Color = _base_color
 	if body != null:
-		body.color = Color(color_value.r, color_value.g, color_value.b, 0.30 * vitality + 0.10)
+		# v0.89.0：与原生 `cell_render_cache.cpp` 同式（实心细胞质 + 深色边）。
+		body.color = Color(color_value.r, color_value.g, color_value.b, 0.80 * vitality + 0.12)
 	if outline != null:
 		outline.modulate = Color(
-			minf(color_value.r * 1.35, 1.0),
-			minf(color_value.g * 1.35, 1.0),
-			minf(color_value.b * 1.35, 1.0),
+			color_value.r * 0.58,
+			color_value.g * 0.58,
+			color_value.b * 0.58,
 			0.95
 		)
 	if inner_ring != null:

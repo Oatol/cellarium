@@ -345,11 +345,15 @@ Dictionary CellRenderCache::rebuild(
 			base_color = base_color.lerp(org_tint, 0.16f);
 		}
 
+		// v0.89.0：细胞质要有颜色（参考 Cell Lab —— 细胞是实心色块 + 深色边，
+		// 不是「只有膜和细胞器的空心圆」）。原 alpha = 0.30·vitality + 0.10（0.10–0.40）
+		// 在深底上像一层雾，在浅底上几乎看不见。
 		const Color body_color(base_color.r, base_color.g, base_color.b,
-				static_cast<float>(0.30 * vitality + 0.10));
-		const Color outline_color(std::min(static_cast<double>(base_color.r) * 1.35, 1.0),
-				std::min(static_cast<double>(base_color.g) * 1.35, 1.0),
-				std::min(static_cast<double>(base_color.b) * 1.35, 1.0), 0.95);
+				static_cast<float>(0.80 * vitality + 0.12));
+		// 轮廓改**变暗**（×0.58）：浅色皿底上，原来的 ×1.35 亮边直接消失。
+		const Color outline_color(static_cast<double>(base_color.r) * 0.58,
+				static_cast<double>(base_color.g) * 0.58,
+				static_cast<double>(base_color.b) * 0.58, 0.95);
 		const Color nucleus_color(0.08f, 0.16f, 0.15f, static_cast<float>(0.85 * vitality));
 
 		if (build_geometry) {
