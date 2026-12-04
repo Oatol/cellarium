@@ -56,6 +56,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://scripts/ui/Minimap.gd",
 	"res://scripts/ui/NeuralGraphView.gd",
 	"res://scripts/ui/NewDishPanel.gd",
+	"res://scripts/ui/GenomeLibraryPanel.gd",
+	"res://scripts/core/data/GenomeLibrary.gd",
 	"res://scripts/ui/SemanticRegistry.gd",
 	"res://scripts/agent/AgentBridge.gd",
 	"res://tools/GpuSamplingTest.gd",
@@ -130,6 +132,9 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/NeuralGraphProbe.gd",
 	# v0.92.0：创建培养皿（表单 → 环境 / 容量 / 清空 / 投放）。
 	"res://tools/NewDishProbe.gd",
+	# v0.93.0：基因组库（文件往返 + 面板与编辑器接线）。
+	"res://tools/GenomeLibraryProbe.gd",
+	"res://tools/GenomeLibraryUiProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",

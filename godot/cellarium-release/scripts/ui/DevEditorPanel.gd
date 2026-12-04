@@ -1536,6 +1536,25 @@ func _on_apply() -> void:
 func get_draft() -> RefCounted:
 	return draft
 
+## v0.93.0：从基因库载入基因组，覆盖当前草案并重建全部控件。
+## 拒绝空模式表的基因组 —— 没有模式槽的个体永远不分裂，载进来只会让人以为坏了。
+func load_genome(genome: RefCounted) -> bool:
+	if genome == null:
+		return false
+	var modes_raw: Array = genome.get("modes") as Array
+	if modes_raw.is_empty():
+		return false
+	draft = genome
+	_modes = []
+	for entry in modes_raw:
+		_modes.append((entry as Dictionary).duplicate(true))
+	_selected_mode = 0
+	_macro_draft = (_modes[0] as Dictionary).duplicate(true)
+	_selected_instruction = 0
+	_refresh_mode_bar()
+	_refresh_all()
+	return true
+
 func get_dev_program() -> Array:
 	return _program()
 
