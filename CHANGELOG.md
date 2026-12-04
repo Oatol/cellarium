@@ -4,6 +4,54 @@
 
 ---
 
+## v0.95.0 — 皿尺寸真正生效 + 食物换色 + 顶栏按钮收尾（2026-12-04）
+
+**类型**：BUG 修复 + 呈现。改 `DishLayer` / `EnvironmentManager` / `NewDishPanel` /
+`FoodLayer` / `GameHUD` / `main.tscn`。
+
+### 1. 新建培养皿改半径「看着没变化」——三处都没跟上
+
+用户反馈「120 到 480 试了，大小差别不大」。查下来 `dish_radius` 只传到了物理，
+**画和场都没跟**：
+
+| 位置 | 问题 |
+| --- | --- |
+| `DishLayer` | 半径是**写死的 240**（`@export`，从来没被赋值过）→ 画出来的皿永远那么大 |
+| `EnvironmentField` | 世界映射（`radius`/`center`）只在 `configure()` 时定；`apply_environment_preset()` 不重配 → 光照值按新半径算出来却仍铺在旧半径的网格上 |
+| 相机 | `reset_view()` 把 zoom 钉回 2.0 → 大皿溢到屏幕外、小皿只占中间一小块 |
+
+三处都修：
+
+- `DishLayer` 每帧从 `EnvironmentManager` 同步 `dish_radius`/`dish_center`，变了才重绘；
+- `apply_environment_preset()` 检测到半径/圆心变化就重新 `configure()` 场网格；
+- `NewDishPanel._fit_camera()` 按新半径算 zoom（`min(视口宽, 视口高) / (2R·1.15)`，
+  钳在相机 min/max），让整个皿刚好装进视口 —— **半径翻倍时视觉上就是翻倍**。
+
+### 2. 食物改暖琥珀色
+
+原来是薄荷绿 `(0.42, 1.0, 0.68)`，在淡蓝皿底（`#d9d9ff`）上对比度极低，还和光合细胞的
+青色撞色。改成琥珀 `(0.70, 0.44, 0.13)` + 暖色辉光 + 近白高光，涂层比例越高越偏金黄。
+
+**说明**：Cell Lab 的食物色没有落在 Java 层（绘制在原生 GL 里），无法逐字节提取；
+这里按「浅底可读 + 与粉彩细胞区分」选色，三个常量（`DOT_COLOR` / `FOOD_GLOW` /
+`FOOD_HIGHLIGHT`）就是旋钮。
+
+### 3. 顶栏那个方块「细胞编辑」按钮
+
+它是 `main.tscn` 里一个独立的 `CellEditorButton` 节点：**没套主题**（所以是方块），
+而且和顶栏胶囊开关重复。已删除，语义 id `ui://sim/cell-editor/toggle` 改挂到顶栏
+真正的胶囊开关上。
+
+顺带补了 `_on_panel_toggle` 的 `move_to_front()` —— 原来只有那个独立按钮会提层面板，
+从胶囊开关打开时可能被别的面板压着，看着像「点了没反应」。
+
+### 闸门
+
+`SmokeTest SCRIPTS=136 FAILURES=0`、`NewDishProbe 11/0`（新增三项：画出来的皿半径 /
+场网格半径 / 相机 zoom 都必须跟着 `dish_radius` 走）。
+
+---
+
 ## v0.94.0 — 收尾四项遗留（2026-12-04）
 
 **类型**：清理 + 渲染一致性修复 + UI 收尾。改原生 `cell_render_cache.cpp`、

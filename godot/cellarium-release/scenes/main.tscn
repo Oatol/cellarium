@@ -316,17 +316,6 @@ layout_mode = 2
 custom_minimum_size = Vector2(124, 0)
 text = "LOD 0"
 
-[node name="CellEditorButton" type="Button" parent="UI/HUD"]
-layout_mode = 1
-anchors_preset = 10
-anchor_right = 1.0
-offset_left = 1348.0
-offset_top = 8.0
-offset_right = -436.0
-offset_bottom = 56.0
-grow_horizontal = 0
-text = "细胞编辑"
-
 [node name="GenomeLibraryPanel" type="PanelContainer" parent="UI/HUD"]
 visible = false
 script = ExtResource("25_library")

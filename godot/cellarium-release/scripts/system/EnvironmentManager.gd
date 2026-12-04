@@ -149,6 +149,15 @@ func apply_environment_preset() -> bool:
 	preset.set("nutrient_density", nutrient_density)
 	preset.set("temperature", temperature)
 	preset.set("oxygen_fraction", oxygen_fraction)
+	# v0.95.0：皿尺寸/圆心变了必须**重配场网格** —— 场的世界映射（radius/center）是
+	# `configure()` 时定下的，只改 `dish_radius` 不会动它。表现就是「新建培养皿改了半径，
+	# 光斑大小却几乎没变」：光照值按新半径算出来，却仍铺在旧半径的网格上。
+	var field_radius: float = float(field.get("radius"))
+	var field_center: Vector2 = field.get("center") as Vector2
+	if not is_equal_approx(field_radius, dish_radius) or field_center != dish_center:
+		var configure_defaults: PackedFloat32Array = PackedFloat32Array([
+			nutrient_density, temperature, oxygen_fraction, light_intensity, 0.0])
+		field.call("configure", int(field.get("resolution")), dish_center, dish_radius, configure_defaults)
 	var snap: Variant = preset.call("to_snapshot")
 	var summary: Dictionary = Dictionary(snap)
 	dev_context.call("setup", summary, max_dev_depth)

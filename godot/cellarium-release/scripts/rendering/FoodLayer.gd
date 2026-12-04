@@ -24,7 +24,15 @@ var _cached_center: Vector2 = Vector2.ZERO
 var _cached_radius: float = -1.0
 var _ticks_since_refresh: int = 0
 
-const DOT_COLOR: Color = Color(0.42, 1.0, 0.68, 1.0)
+## v0.95.0：食物改**暖琥珀**。原来是薄荷绿 (0.42, 1.0, 0.68)，在淡蓝皿底
+## (#d9d9ff) 上对比度极低、还和光合细胞的青色撞色，看着很吃力。
+## Cell Lab 的食物色没有落在 Java 层（绘制在原生 GL 里），无法逐字节提取；
+## 这里按「浅底上可读 + 与粉彩细胞明确区分」选暖色，三个常量即旋钮。
+const DOT_COLOR: Color = Color(0.70, 0.44, 0.13, 1.0)
+const FOOD_GLOW: Color = Color(0.92, 0.64, 0.26)
+const FOOD_HIGHLIGHT: Color = Color(1.0, 0.94, 0.80)
+## 涂层（coating）比例越高越偏金黄 —— 让「有涂层的颗粒」一眼可辨。
+const FOOD_COATED: Color = Color(0.92, 0.72, 0.30)
 
 func _ready() -> void:
 	environment_manager = get_node_or_null(environment_manager_path)
@@ -162,17 +170,17 @@ func _draw() -> void:
 			var ratio: float = clampf(float(entity.get("ratio", 1.0)), 0.0, 1.0)
 			var coating: float = clampf(float(entity.get("coating", 0.0)), 0.0, 1.0)
 			var size_value: float = 0.55 + ratio * 0.9
-			var glow: Color = Color(0.42, 1.0, 0.68, 0.14 * ratio)
-			var core: Color = Color(
-				lerpf(0.42, 0.95, coating), 1.0, lerpf(0.68, 0.52, coating),
-				0.82 * (0.35 + 0.65 * ratio))
+			var glow: Color = Color(FOOD_GLOW.r, FOOD_GLOW.g, FOOD_GLOW.b, 0.16 * ratio)
+			var core: Color = DOT_COLOR.lerp(FOOD_COATED, coating)
+			core.a = 0.88 * (0.40 + 0.60 * ratio)
 			draw_circle(position, dot_radius * (1.5 + size_value), glow)
 			draw_circle(position, dot_radius * size_value, core)
-			draw_circle(position, dot_radius * 0.28 * size_value, Color(0.92, 1.0, 0.94, 0.9 * ratio))
+			draw_circle(position, dot_radius * 0.28 * size_value,
+				Color(FOOD_HIGHLIGHT.r, FOOD_HIGHLIGHT.g, FOOD_HIGHLIGHT.b, 0.85 * ratio))
 		return
 	for dot in _dots:
 		var position: Vector2 = dot.get("position", Vector2.ZERO)
 		var strength: float = clampf(float(dot.get("strength", 0.0)), 0.0, 1.0)
-		draw_circle(position, dot_radius * (1.6 + strength), Color(DOT_COLOR.r, DOT_COLOR.g, DOT_COLOR.b, 0.10 * strength))
-		draw_circle(position, dot_radius * (0.55 + strength * 0.5), Color(DOT_COLOR.r, DOT_COLOR.g, DOT_COLOR.b, 0.78 * strength))
-		draw_circle(position, dot_radius * 0.28, Color(0.90, 1.0, 0.92, 0.92 * strength))
+		draw_circle(position, dot_radius * (1.6 + strength), Color(DOT_COLOR.r, DOT_COLOR.g, DOT_COLOR.b, 0.12 * strength))
+		draw_circle(position, dot_radius * (0.55 + strength * 0.5), Color(DOT_COLOR.r, DOT_COLOR.g, DOT_COLOR.b, 0.82 * strength))
+		draw_circle(position, dot_radius * 0.28, Color(FOOD_HIGHLIGHT.r, FOOD_HIGHLIGHT.g, FOOD_HIGHLIGHT.b, 0.92 * strength))

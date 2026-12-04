@@ -232,7 +232,7 @@ func _on_start_pressed() -> void:
 			cells.set("max_cell_capacity", capacity)
 	if camera != null:
 		camera.set("dish_radius", radius)
-		camera.call("reset_view")
+		_fit_camera(radius, center)
 
 	# 3) 清空 + 投放：都走 CommandBus（唯一写入口），按入队顺序下一 tick 生效。
 	if command_bus != null:
@@ -249,3 +249,21 @@ func _on_start_pressed() -> void:
 		_hint.text = "已开始：" + summary
 	dish_started.emit(summary)
 	visible = false
+
+## 让整个皿刚好装进视口：半径翻倍时视野也跟着放大，否则大皿会溢到屏幕外、
+## 小皿只占中间一小块 —— 两种情况下「大小差别」都看不出来。
+func _fit_camera(radius: float, center: Vector2) -> void:
+	if camera == null:
+		return
+	var viewport_rect: Rect2 = get_viewport_rect()
+	var span: float = maxf(64.0, radius * 2.0 * 1.15)
+	var fit: float = minf(viewport_rect.size.x / span, viewport_rect.size.y / span)
+	var raw_minimum: Variant = camera.get("min_zoom")
+	var raw_maximum: Variant = camera.get("max_zoom")
+	var minimum: float = float(raw_minimum) if raw_minimum != null else 0.6
+	var maximum: float = float(raw_maximum) if raw_maximum != null else 8.0
+	var zoom_value: float = clampf(fit, minimum, maximum)
+	camera.set("zoom", Vector2(zoom_value, zoom_value))
+	camera.set("position", center)
+	if camera.has_method("_clamp_position"):
+		camera.call("_clamp_position")

@@ -33,7 +33,6 @@ const ENVIRONMENT_FIELD_KEYS: Array[String] = [
 @export var speed_spin_path: NodePath = ^"SpeedPanel/Panel/SpeedRow/SpeedSpin"
 @export var speed_lod_path: NodePath = ^"SpeedPanel/Panel/SpeedRow/LodLabel"
 @export var cell_editor_path: NodePath = ^"CellEditorPanel"
-@export var cell_editor_button_path: NodePath = ^"CellEditorButton"
 
 signal tool_changed(tool: Dictionary)
 signal mode_changed(mode: Dictionary)
@@ -259,6 +258,10 @@ func _on_panel_toggle(pressed: bool, button: Button) -> void:
 	if node == null:
 		return
 	node.visible = pressed
+	# v0.95.0：打开时提到最前 —— 面板会互相压住，不提上来就可能被别的面板盖着，
+	# 看着像「点了没反应」。（原独立按钮走 `_on_cell_editor_toggle` 时做过这件事。）
+	if pressed and node is Control:
+		(node as Control).move_to_front()
 	# 生态报告等面板有 _visible_state 内部状态，保持同步避免 R 键/图钉逻辑失配。
 	if node.has_method("set_visible_state"):
 		node.call("set_visible_state", pressed)
@@ -295,10 +298,13 @@ func _register_semantic_ids() -> void:
 	if _speed_spin != null:
 		_speed_spin.set_meta("semantic_id", "ui://sim/speed/input")
 		SEMANTIC.call("register", "ui://sim/speed/input", _speed_spin)
-	var editor_button: Button = get_node_or_null(cell_editor_button_path) as Button
-	if editor_button != null:
-		editor_button.set_meta("semantic_id", "ui://sim/cell-editor/toggle")
-		SEMANTIC.call("register", "ui://sim/cell-editor/toggle", editor_button)
+	# v0.95.0：场景里那个独立的 `CellEditorButton` 已删 —— 它**没有任何 pressed 连接**，
+	# 点不动、也没套主题（顶栏上那个方块按钮就是它）。语义 id 改挂到顶栏真正可用的
+	# 胶囊开关上。
+	var editor_toggle: Button = _panel_toggles.get("CellEditorPanel") as Button
+	if editor_toggle != null:
+		editor_toggle.set_meta("semantic_id", "ui://sim/cell-editor/toggle")
+		SEMANTIC.call("register", "ui://sim/cell-editor/toggle", editor_toggle)
 
 func _register_speed_controls() -> void:
 	_speed_slider = get_node_or_null(speed_slider_path) as HSlider
@@ -320,9 +326,6 @@ func _register_speed_controls() -> void:
 
 func _register_cell_editor() -> void:
 	_cell_editor = get_node_or_null(cell_editor_path) as Control
-	var editor_button: Button = get_node_or_null(cell_editor_button_path) as Button
-	if editor_button != null:
-		editor_button.pressed.connect(_on_cell_editor_toggle)
 	if _cell_editor != null and _cell_editor.has_signal("draft_applied"):
 		_cell_editor.connect("draft_applied", Callable(self, "_on_draft_applied"))
 

@@ -3060,23 +3060,21 @@ func _check_camera_speed_editor() -> bool:
 
 	# 1920x1080 下新增控件不重叠、不出界。
 	var speed_panel: Control = instance.get_node("UI/HUD/SpeedPanel") as Control
-	var editor_button: Control = instance.get_node("UI/HUD/CellEditorButton") as Control
 	var feedback: Control = instance.get_node("UI/HUD/FeedbackLabel") as Control
 	var microscope: Control = instance.get_node("UI/HUD/MicroscopePanel") as Control
-	if speed_panel == null or editor_button == null or feedback == null or microscope == null:
+	if speed_panel == null or feedback == null or microscope == null:
 		push_error("SmokeTest: HUD new panels missing")
 		instance.queue_free(); return false
 	editor.call("_on_default")
 	editor.call("_on_default")
-	if speed_panel.get_global_rect().intersects(editor_button.get_global_rect()):
-		push_error("SmokeTest: speed panel overlaps cell editor button")
-		instance.queue_free(); return false
 	if editor.visible and (editor.get_global_rect().intersects(feedback.get_global_rect()) or editor.get_global_rect().intersects(microscope.get_global_rect())):
 		push_error("SmokeTest: visible cell editor panel overlaps feedback or microscope")
 		instance.queue_free(); return false
+	# v0.95.0：场景里那个独立的 `CellEditorButton` 已删（它没有 pressed 连接、也没套主题），
+	# 所以这里只检查剩下的面板是否出界。
 	var viewport_rect: Rect2 = instance.get_viewport().get_visible_rect()
-	if not viewport_rect.encloses(speed_panel.get_global_rect()) or not viewport_rect.encloses(editor_button.get_global_rect()):
-		push_error("SmokeTest: speed/editor controls outside viewport")
+	if not viewport_rect.encloses(speed_panel.get_global_rect()):
+		push_error("SmokeTest: speed panel outside viewport")
 		instance.queue_free(); return false
 
 	# 滚轮缩放：光标世界锚点不动；右键拖动改变视野。
@@ -3701,9 +3699,16 @@ func _check_dev_editor_landing() -> bool:
 	await process_frame
 	var hud: Node = main_instance.get_node_or_null("UI/HUD")
 	var cell_panel: Node = main_instance.get_node_or_null("UI/HUD/CellEditorPanel")
-	var cell_button: Node = main_instance.get_node_or_null("UI/HUD/CellEditorButton")
-	if hud == null or cell_panel == null or cell_button == null:
-		push_error("SmokeTest: merged cell editor button/panel missing")
+	if hud == null or cell_panel == null:
+		push_error("SmokeTest: merged cell editor panel missing")
+		main_instance.queue_free(); return false
+	# v0.95.0：入口只剩顶栏那排胶囊开关里的「细胞编辑」，场景里的独立按钮已删。
+	if main_instance.get_node_or_null("UI/HUD/CellEditorButton") != null:
+		push_error("SmokeTest: legacy CellEditorButton must be removed (顶栏胶囊开关已接管)")
+		main_instance.queue_free(); return false
+	var toggles: Dictionary = hud.get("_panel_toggles") as Dictionary
+	if not toggles.has("CellEditorPanel"):
+		push_error("SmokeTest: top bar must expose a cell editor toggle")
 		main_instance.queue_free(); return false
 	if main_instance.get_node_or_null("UI/HUD/DevEditorPanel") != null or main_instance.get_node_or_null("UI/HUD/DevEditorButton") != null:
 		push_error("SmokeTest: duplicate dev editor entry still present")

@@ -54,9 +54,27 @@ func _initialize() -> void:
 	_check(int(cells.get("max_cell_capacity")) == TARGET_CAPACITY,
 		"cell capacity must be applied (got %d)" % int(cells.get("max_cell_capacity")))
 
-	# 命令下一 tick 生效：多等几帧让 TickCore 冲刷队列。
+	# v0.95.0：皿尺寸必须真的传下去 —— 物理边界 / 画出来的皿 / 场网格三处都要跟。
+	# 此前 DishLayer 半径写死 240、场网格只在 configure 时定半径，改了 dish_radius 只有
+	# 物理知道，观感就是「120 和 480 看着差不多」。
+	var dish_layer: Node = scene.get_node_or_null("DishView/DishFill")
+	var field: RefCounted = environment.get("field") as RefCounted
+	# 命令下一 tick 生效：多等几帧让 TickCore 冲刷队列（也让 DishLayer 的 _process 跑到）。
 	for _frame in range(12):
 		await process_frame
+	if dish_layer != null:
+		_check(is_equal_approx(float(dish_layer.get("radius")), TARGET_RADIUS),
+			"drawn dish radius must follow dish_radius (got %.1f, expected %.1f)" % [
+				float(dish_layer.get("radius")), TARGET_RADIUS])
+	if field != null:
+		_check(is_equal_approx(float(field.get("radius")), TARGET_RADIUS),
+			"field grid radius must follow dish_radius (got %.1f)" % float(field.get("radius")))
+	var fit_span: float = TARGET_RADIUS * 2.0 * 1.15
+	var expected_zoom: float = minf(get_root().get_visible_rect().size.x / fit_span,
+		get_root().get_visible_rect().size.y / fit_span)
+	_check(absf((camera.get("zoom") as Vector2).x - expected_zoom) < 0.05,
+		"camera must refit to the new dish (zoom %.2f, expected %.2f)" % [
+			(camera.get("zoom") as Vector2).x, expected_zoom])
 	var alive: int = int(cells.call("alive_count"))
 	_check(alive == TARGET_SPAWN,
 		"starting a dish must clear then spawn exactly %d cells (got %d)" % [TARGET_SPAWN, alive])
