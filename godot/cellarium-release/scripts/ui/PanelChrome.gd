@@ -67,7 +67,7 @@ func install() -> bool:
 	title_label.name = "ChromeTitle"
 	title_label.text = title_text
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_label.add_theme_font_size_override("font_size", 12)
+	title_label.add_theme_font_size_override("font_size", 13)
 	_handle.add_child(title_label)
 
 	if use_pin:

@@ -207,7 +207,7 @@ func _build_panel_toggles() -> void:
 		return
 	var separator: Label = Label.new()
 	separator.text = "│ 面板"
-	separator.add_theme_font_size_override("font_size", 10)
+	separator.add_theme_font_size_override("font_size", 11)
 	separator.add_theme_color_override("font_color", Color("#556863"))
 	row.add_child(separator)
 	var definitions: Array = [
@@ -456,7 +456,7 @@ func _apply_pill(button: Button, radius: int = 13) -> void:
 	button.add_theme_color_override("font_hover_color", Color("#dbe9e5"))
 	button.add_theme_color_override("font_pressed_color", Color("#5ce0c0"))
 	button.add_theme_color_override("font_hover_pressed_color", Color("#5ce0c0"))
-	button.add_theme_font_size_override("font_size", 11)
+	button.add_theme_font_size_override("font_size", 12)
 
 func _pill_box(fill: Color, border: Color, radius: int) -> StyleBoxFlat:
 	var box: StyleBoxFlat = StyleBoxFlat.new()
@@ -493,7 +493,7 @@ func _build_tools() -> void:
 	for group in groups:
 		var header: Label = Label.new()
 		header.text = "· " + str(group.get("label", "")).to_upper()
-		header.add_theme_font_size_override("font_size", 9)
+		header.add_theme_font_size_override("font_size", 10)
 		header.add_theme_color_override("font_color", Color("#556863"))
 		host.add_child(header)
 		for i in range(_tools.size()):
@@ -509,7 +509,7 @@ func _build_tools() -> void:
 			button.custom_minimum_size = Vector2(0, 24)
 			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			button.add_theme_font_size_override("font_size", 10)
+			button.add_theme_font_size_override("font_size", 12)
 			button.set_meta("index", i)
 			button.pressed.connect(_on_tool_pressed.bind(i))
 			host.add_child(button)

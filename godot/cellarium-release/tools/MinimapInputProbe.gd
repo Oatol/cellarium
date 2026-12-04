@@ -84,6 +84,20 @@ func _initialize() -> void:
 	_check(zoom_back < zoom_after - 0.001,
 		"wheel down on the minimap must zoom out (%.3f -> %.3f)" % [zoom_after, zoom_back])
 
+	# ── 2b) 皿尺寸变化后，比例映射必须跟着重算 ──
+	# 新建培养皿把 dish_radius 改成 480 时，小地图原来只在 `_ready` 解析一次 240，
+	# 细胞位置整体缩在中心、和主视图对不上。
+	var environment: Node = scene.get_node_or_null("Simulation/EnvironmentManager")
+	_check(environment != null, "main scene must contain EnvironmentManager")
+	if environment != null:
+		var original_radius: float = float(environment.get("dish_radius"))
+		environment.set("dish_radius", 480.0)
+		minimap.call("sync_dish_from_manager")
+		_check(is_equal_approx(float(minimap.get("_dish_radius")), 480.0),
+			"minimap must follow dish_radius changes (got %.1f, expected 480)" % float(minimap.get("_dish_radius")))
+		environment.set("dish_radius", original_radius)
+		minimap.call("sync_dish_from_manager")
+
 	# ── 3) 视野框必须随 zoom 变化 ──
 	# 用 4× / 8×：1920 宽的视口在 2× 时可见世界宽 960 单位、已大于整个皿（480），
 	# 视野框被钳到满宽，2× 与 4× 会算出同一个值（不是 bug，是「已经看全了」）。

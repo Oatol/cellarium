@@ -118,13 +118,23 @@ func _resolve_camera() -> Node:
 			return active
 	return _find_node(camera_path, "Camera2D")
 
+## 把皿尺寸从管理器同步进来。`_on_draw` 每次调用它，所以新建培养皿改半径后
+## 小地图的比例映射立刻跟着变（闸门也直接调这个函数验）。
+func sync_dish_from_manager() -> void:
+	_resolve_dish()
+
 func _resolve_dish() -> void:
+	# 环境管理器是 `dish_radius` 的真相源；相机的同名字段由「新建培养皿」同步，可能滞后。
+	if environment_manager != null:
+		var center_value: Variant = environment_manager.get("dish_center")
+		var radius_value: Variant = environment_manager.get("dish_radius")
+		if center_value != null and radius_value != null:
+			_dish_center = center_value as Vector2
+			_dish_radius = maxf(1.0, float(radius_value))
+			return
 	if camera != null:
 		_dish_center = camera.get("dish_center") as Vector2
-		_dish_radius = float(camera.get("dish_radius"))
-	elif environment_manager != null:
-		_dish_center = environment_manager.get("dish_center") as Vector2
-		_dish_radius = float(environment_manager.get("dish_radius"))
+		_dish_radius = maxf(1.0, float(camera.get("dish_radius")))
 
 func _process(_delta: float) -> void:
 	# 兜底：鼠标在画布外松开（或面板中途被隐藏）时收不到 release，状态会卡在拖动。
@@ -137,6 +147,9 @@ func _process(_delta: float) -> void:
 		_canvas.queue_redraw()
 
 func _on_draw() -> void:
+	# v0.95.1：每次重绘前重读皿尺寸。原来只在 `_ready` 里解析一次 —— 新建培养皿把
+	# dish_radius 改成 480 后，小地图仍按 240 做比例映射，细胞位置整体缩在中心。
+	sync_dish_from_manager()
 	var size_value: Vector2 = _canvas.size
 	if size_value.x < 4.0 or size_value.y < 4.0:
 		return
