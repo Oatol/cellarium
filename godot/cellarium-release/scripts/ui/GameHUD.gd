@@ -703,7 +703,13 @@ func _on_substrate_changed(value: float, index: int) -> void:
 			_value_labels[index].text += " *"
 	if bool(row_data.get("writable", false)) and environment_manager != null:
 		var key: String = str(row_data.get("k", ""))
-		environment_manager.set(key, value)
+		# v0.91.4：整型参数（投放间隔等）滑块给的是 float，按属性现有类型转换后再写 ——
+		# 直接 set(float) 依赖 Variant 隐式强转，类型不一致时容易静默变成截断值。
+		var current: Variant = environment_manager.get(key)
+		if current is int:
+			environment_manager.set(key, int(round(value)))
+		else:
+			environment_manager.set(key, value)
 		if ENVIRONMENT_FIELD_KEYS.has(key):
 			environment_manager.call("apply_environment_preset")
 			if _field_layer != null:

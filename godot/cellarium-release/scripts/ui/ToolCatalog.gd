@@ -48,8 +48,13 @@ static func substrate() -> Array[Dictionary]:
 	## k 对应 EnvironmentManager 的 @export；writable=false 为静态证据占位（不进物理）。
 	return [
 		{"n":"食物密度", "k":"nutrient_density", "v":1.2, "min":0.0, "max":4.0, "step":0.05, "writable":true, "section":"食物 · FOOD", "tip":"初始营养场浓度，对应 Macro seekBar_food"},
-		{"n":"食物投放量/tick", "k":"food_spawn_amount", "v":0.12, "min":0.0, "max":0.5, "step":0.001, "writable":true, "section":"食物 · FOOD", "tip":"确定型营养源强度，对应 Macro 食物池大小"},
-		{"n":"食物团块半径", "k":"food_lump_radius", "v":2, "min":0, "max":8, "step":1, "writable":true, "section":"食物 · FOOD", "tip":"每 tick 投放到多少格，对应 seekBar_food_lump_size"},
+		# v0.90.0 起食物是**离散颗粒**（Cell Lab 的 Food[]），这几项才是真正的供给旋钮。
+		# 原来的「食物团块半径」已随 v0.90 改成单颗粒投放而失效，不再列在面板上。
+		{"n":"单颗食物质量", "k":"food_spawn_amount", "v":0.8, "min":0.0, "max":4.0, "step":0.01, "writable":true, "section":"食物 · FOOD", "tip":"每个随机颗粒的质量（= 能量，1:1）。越大越顶饱，但颗数不变"},
+		{"n":"投放间隔", "k":"food_spawn_interval", "v":6, "min":1, "max":600, "step":1, "writable":true, "section":"食物 · FOOD", "tip":"每多少 tick 投放一个颗粒。越小食物越多"},
+		{"n":"气味强度", "k":"food_smell_rate", "v":0.004, "min":0.0, "max":0.2, "step":0.0005, "writable":true, "section":"食物 · FOOD", "tip":"每个颗粒每 tick 散发的营养场气味。只供趋化，不供能"},
+		{"n":"定点投放间隔", "k":"food_source_interval", "v":30, "min":1, "max":600, "step":1, "writable":true, "section":"食物 · FOOD", "tip":"6 个固定食物中心每隔多少 tick 投放一颗"},
+		{"n":"定点源强度", "k":"food_source_rate", "v":0.05, "min":0.0, "max":2.0, "step":0.001, "writable":true, "section":"食物 · FOOD", "tip":"固定中心每颗颗粒的质量（×8）"},
 		{"n":"食物层分布", "k":"food_layer", "v":0.5, "min":0.0, "max":1.0, "step":0.01, "writable":true, "section":"食物 · FOOD", "tip":"0 偏中心，1 偏皿缘，对应 seekBar_food_layer"},
 		{"n":"涂层比例", "k":"food_coated_ratio", "v":0.0, "min":0.0, "max":1.0, "step":0.01, "writable":false, "section":"食物 · FOOD", "tip":"Macro 证据字段；本项目暂无食物实体涂层"},
 		{"n":"光照强度", "k":"light_intensity", "v":0.6, "min":0.0, "max":2.0, "step":0.01, "writable":true, "section":"光照 · LIGHT", "tip":"Macro seekBar_light"},

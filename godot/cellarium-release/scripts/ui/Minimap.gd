@@ -30,6 +30,8 @@ var camera: Node = null
 
 var _canvas: Control = null
 var _frames: int = 0
+## v0.91.4：按住画布拖动时持续移动主视图（按下即跳转，之后跟随光标）。
+var _map_dragging: bool = false
 var _dish_center: Vector2 = Vector2(250, 250)
 var _dish_radius: float = 240.0
 
@@ -125,6 +127,9 @@ func _resolve_dish() -> void:
 		_dish_radius = float(environment_manager.get("dish_radius"))
 
 func _process(_delta: float) -> void:
+	# 兜底：鼠标在画布外松开（或面板中途被隐藏）时收不到 release，状态会卡在拖动。
+	if _map_dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_map_dragging = false
 	if not is_visible_in_tree() or _canvas == null:
 		return
 	_frames += 1
@@ -200,27 +205,41 @@ func _on_canvas_input(event: InputEvent) -> void:
 	var radius: float = maxf(1.0, minf(size_value.x, size_value.y) * 0.5 - 4.0)
 	if event is InputEventMouseButton:
 		var mouse_button: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_button.button_index == MOUSE_BUTTON_LEFT:
+			# v0.91.4：按下即跳转，之后按住拖动持续跟随 —— 不是「只跳一次」。
+			_map_dragging = mouse_button.pressed
+			if mouse_button.pressed:
+				_move_camera_to_canvas_point(mouse_button.position, center, radius)
+			_canvas.accept_event()
+			return
 		if not mouse_button.pressed:
 			return
-		if mouse_button.button_index == MOUSE_BUTTON_LEFT:
-			# 点击跳转：把画布坐标换算成世界坐标，钳在皿内。
-			var local: Vector2 = (mouse_button.position - center) / radius
-			if local.length() > 1.0:
-				local = local.normalized()
-			if camera != null:
-				camera.set("position", _dish_center + local * _dish_radius)
-				if camera.has_method("_clamp_position"):
-					camera.call("_clamp_position")
-				if camera.has_signal("view_changed"):
-					camera.emit_signal("view_changed", (camera.get("zoom") as Vector2).x, camera.get("position"))
-			_canvas.queue_redraw()
-			_canvas.accept_event()
-		elif mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
+		if mouse_button.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom(1.12)
 			_canvas.accept_event()
 		elif mouse_button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom(1.0 / 1.12)
 			_canvas.accept_event()
+	elif event is InputEventMouseMotion and _map_dragging:
+		# 按下后 Godot 会把鼠标移动持续送给本控件（即使指针移出画布），
+		# 所以拖到面板边缘外也不会断。
+		var motion: InputEventMouseMotion = event as InputEventMouseMotion
+		_move_camera_to_canvas_point(motion.position, center, radius)
+		_canvas.accept_event()
+
+## 画布坐标 → 世界坐标，钳在皿内，然后移动相机。
+func _move_camera_to_canvas_point(point: Vector2, center: Vector2, radius: float) -> void:
+	if camera == null:
+		return
+	var local: Vector2 = (point - center) / radius
+	if local.length() > 1.0:
+		local = local.normalized()
+	camera.set("position", _dish_center + local * _dish_radius)
+	if camera.has_method("_clamp_position"):
+		camera.call("_clamp_position")
+	if camera.has_signal("view_changed"):
+		camera.emit_signal("view_changed", (camera.get("zoom") as Vector2).x, camera.get("position"))
+	_canvas.queue_redraw()
 
 func _zoom(factor: float) -> void:
 	if camera == null or not camera.has_method("zoom_at"):

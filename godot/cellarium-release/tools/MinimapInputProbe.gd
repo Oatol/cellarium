@@ -53,6 +53,26 @@ func _initialize() -> void:
 	_check(after.x > before.x + 20.0,
 		"clicking the right side of the minimap must move the camera right (%.1f -> %.1f)" % [before.x, after.x])
 
+	# ── 1b) 按住拖动：按下后把光标往右拖，相机必须继续右移 ──
+	camera.set("position", dish_center)
+	var drag_start: Vector2 = Vector2(canvas.size.x * 0.5, canvas.size.y * 0.5)
+	var press: InputEventMouseButton = _button(drag_start, MOUSE_BUTTON_LEFT)
+	minimap.call("_on_canvas_input", press)
+	var after_press: Vector2 = camera.get("position") as Vector2
+	minimap.call("_on_canvas_input", _motion(drag_start + Vector2(canvas.size.x * 0.35, 0.0)))
+	var after_drag: Vector2 = camera.get("position") as Vector2
+	_check(after_drag.x > after_press.x + 20.0,
+		"dragging inside the minimap must keep panning the camera (%.1f -> %.1f)" % [after_press.x, after_drag.x])
+	# 松手后继续移动鼠标不应再带动相机。
+	var release: InputEventMouseButton = _button(drag_start + Vector2(canvas.size.x * 0.35, 0.0), MOUSE_BUTTON_LEFT)
+	release.pressed = false
+	minimap.call("_on_canvas_input", release)
+	var after_release: Vector2 = camera.get("position") as Vector2
+	minimap.call("_on_canvas_input", _motion(drag_start))
+	var after_release_move: Vector2 = camera.get("position") as Vector2
+	_check(after_release_move.distance_to(after_release) < 0.5,
+		"moving the mouse after release must not pan the camera")
+
 	# ── 2) 滚轮缩放：上滚必须放大 ──
 	var zoom_before: float = (camera.get("zoom") as Vector2).x
 	minimap.call("_on_canvas_input", _button(Vector2(canvas.size.x * 0.5, canvas.size.y * 0.5), MOUSE_BUTTON_WHEEL_UP))
@@ -75,6 +95,11 @@ func _initialize() -> void:
 		"view rect must shrink when zooming in (%.1f -> %.1f)" % [wide.size.x, narrow.size.x])
 
 	_finish(scene)
+
+func _motion(at: Vector2) -> InputEventMouseMotion:
+	var event: InputEventMouseMotion = InputEventMouseMotion.new()
+	event.position = at
+	return event
 
 func _button(at: Vector2, index: int) -> InputEventMouseButton:
 	var event: InputEventMouseButton = InputEventMouseButton.new()
