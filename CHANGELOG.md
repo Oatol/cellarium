@@ -4,6 +4,71 @@
 
 ---
 
+## v0.96.0 — 修「切换细胞模式会卡」（2026-12-04）
+
+**类型**：性能 BUG。改 `GenomePreview.gd` / `PreviewWorld.gd`，新增 `ModeSwitchProbe`。
+
+### 现象
+
+用户在基因库存了一个 **2 模式**的基因组（test001），载入后在编辑器里切换模式会卡。
+单模式的默认基因组没有这个问题。
+
+### 根因：切模式被当成「程序变了」，触发完整发育模拟重建
+
+`GenomePreview.set_program()` 用一段字符串签名判断要不要重建：
+
+```gdscript
+signature = str(program) + "|" + str(gene_mode)
+if gene_mode:
+    signature += "|" + str(macro_draft.get("division_mass", ...))   # ← 当前编辑槽的镜像
+    ...
+    if has_modes:
+        signature += "|modes=" + str(modes)
+```
+
+`macro_draft` 只是「当前正在编辑那一槽」的镜像，**内容已经在 `modes` 里了**。
+把它也折进签名 → 切换模式时 `macro_draft` 变了、签名就变了 → 判定「程序变了」→
+`_rebuild_mode_states()` → `_run_simulation()` **跑一整段真实发育模拟**。
+
+实测（`ModeSwitchProbe`，2 模式、无限生长）：
+
+| | 耗时 |
+| --- | --- |
+| 单次预览重建（4000 tick / 40 细胞） | **16.7 秒** |
+| 切换模式（每次） | 同样 16.7 秒 |
+
+单模式时切来切去 `macro_draft` 都一样，签名不变，所以「默认基因组不卡」——
+这正是用户观察到的「只有我这个两模式基因组卡」。
+
+### 改法（三处）
+
+1. **有模式表时，签名只取 `modes`**，不再折 `macro_draft` —— 切换模式签名不变 → 直接早退。
+2. **签名排除纯展示字段**（`name`）：否则改个模式名也会触发 16.7 秒重建。
+   用「按 key 排序 + 跳过 name」的投影，保证顺序稳定。
+3. **给预览加规模上限** `PREVIEW_STOP_CELLS = 12`，并让 UI 预览**跳过场 tick**
+   （实验室环境是均匀静态的，场扩散在数学上是空操作，但 32×32×5 通道的 GDScript 循环
+   每 tick 是大头）。
+
+### 结果（`ModeSwitchProbe`）
+
+| 指标 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 切换模式（`_load_mode` 平均） | 16.7 s | **0.5 ms** |
+| 改模式名 | 16.7 s | **0.1 ms** |
+| 真正改参数（首次重建） | 16.7 s | **0.65 s** |
+
+### 闸门
+
+新增 `tools/ModeSwitchProbe.gd`（4 项）：`_load_mode` 平均 < 50ms、改模式名 < 50ms，
+内存构造与基因库 JSON 往返两种来源都验。`SmokeTest SCRIPTS=137 FAILURES=0`。
+
+### 说明
+
+真正改参数时那次 0.65 秒重建仍在（预览要跑真实发育）。要再压只能降 `PREVIEW_STOP_CELLS`
+或引入防抖重建；后者会让 `set_program` 变成异步，动到现有闸门的同步假设，留作后续。
+
+---
+
 ## v0.95.1 — 小地图跟着皿尺寸走 + 字号放大（2026-12-04）
 
 **类型**：BUG 修复 + 可读性。改 `Minimap.gd` / `GameHUD.gd` / `PanelChrome.gd`。

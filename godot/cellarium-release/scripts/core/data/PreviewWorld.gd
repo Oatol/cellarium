@@ -181,12 +181,19 @@ func advance_to(target_tick: int) -> void:
 		consume_splits()   # 把本 tick 的分裂并入累计表，供连续时间轴指示器渲染
 
 ## 跑一个真实主 tick。分裂事件从 cell_division_tick 变化派生（只读）。
+## v0.96.0：可选跳过场 tick。预览用的实验室环境是**均匀且静态**的（全皿光照 1.0、
+## 不投食物、无源注入），场扩散在数学上是空操作，但 32×32×5 通道的 GDScript 循环
+## 每 tick 仍要花掉大头。UI 预览关掉它可以把重建从「秒」压到「几十毫秒」；
+## 探针/回归仍用默认值 true，行为不变。
+var field_tick_enabled: bool = true
+
 func step() -> void:
 	_pending_splits.clear()
 	if _mgr == null or is_grown():
 		return
 	_mgr.call("advance_physics_tick", DT)
-	_env.call("advance_field_tick")
+	if field_tick_enabled:
+		_env.call("advance_field_tick")
 	_tick += 1
 	_collect_splits()
 	_sync_division_ticks()

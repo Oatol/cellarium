@@ -29,6 +29,10 @@ const VIEW_MARGIN_PX: float = 12.0
 ## 默认草案 division_mass=1.0 超出真实能量上限，永远不会分裂；空跑到 4000 tick 会卡死。
 ## 连续 N tick 没有分裂就认为该草案不再发育，提前收尾（有分裂时仍按真实发育继续）。
 const IDLE_STOP_TICKS: int = 240
+## v0.96.0：预览跑到这么多细胞就收尾。上限只影响**时间轴长度**，不影响主世界。
+## 不加这条时，`max_cells_per_organism = -1` 的基因组会一路分裂到 96 细胞上限，
+## 跑满 4000 tick（实测 16.7 秒）—— 编辑任何参数都要等这么久。
+const PREVIEW_STOP_CELLS: int = 12
 
 var _world: RefCounted = null
 var _pan: Vector2 = Vector2.ZERO
@@ -80,10 +84,31 @@ func _ready() -> void:
 	_rebuild_states()
 
 ## 只读取 dev_program / 基因模式参数 / Macro 草案；相同参数重复调用不重置时间轴。
+## 模式表的**行为签名**：按 key 排序、跳过纯展示字段（`name`）。
+## 直接用 `str(modes)` 会把名字也算进去 —— 改个模式名就会触发一次完整重建。
+static func _modes_signature(modes: Array) -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	for entry in modes:
+		var mode: Dictionary = entry as Dictionary
+		var keys: Array = mode.keys()
+		keys.sort()
+		var fields: PackedStringArray = PackedStringArray()
+		for key in keys:
+			if str(key) == "name":
+				continue
+			fields.append("%s=%s" % [str(key), str(mode[key])])
+		parts.append("{" + ",".join(fields) + "}")
+	return "|".join(parts)
+
 func set_program(program: Array, macro_draft: Dictionary = {}, gene_mode: bool = false, modes: Array = []) -> void:
-	var signature: String = str(program) + "|" + str(gene_mode)
 	var has_modes: bool = gene_mode and not modes.is_empty()
-	if gene_mode:
+	var signature: String = str(program) + "|" + str(gene_mode)
+	if has_modes:
+		# v0.96.0：有模式表时，`macro_draft` 只是「当前正在编辑那一槽」的镜像，**已经在
+		# `modes` 里**。把它也折进签名，会让「切换模式」（一个值都没改）也判定成程序变了，
+		# 触发一次完整重建 —— 而重建要跑一整段真实发育模拟（实测 16.7 秒），切换直接卡死。
+		signature += "|modes=" + _modes_signature(modes)
+	elif gene_mode:
 		signature += "|" + str(macro_draft.get("cell_type", 0)) + "|" + str(macro_draft.get("division_mass", 1.0))
 		signature += "|" + str(macro_draft.get("max_divisions", 3)) + "|" + str(macro_draft.get("make_glue", false))
 		signature += "|" + str(macro_draft.get("nutrition_priority", 0.5)) + "|" + str(macro_draft.get("stiffness", 0.5))
@@ -92,8 +117,6 @@ func set_program(program: Array, macro_draft: Dictionary = {}, gene_mode: bool =
 		signature += "|" + str(macro_draft.get("color_g", 0.88)) + "|" + str(macro_draft.get("color_b", 0.75))
 		for child_index in range(1, 5):
 			signature += "|" + str(macro_draft.get("child%d" % child_index, 0)) + ":" + str(macro_draft.get("child%d_angle" % child_index, 0.0))
-		if has_modes:
-			signature += "|modes=" + str(modes)
 	else:
 		signature += "|" + str(macro_draft.get("cell_type", 0))
 	if signature == _program_signature and not _states.is_empty():
@@ -219,6 +242,8 @@ func _run_simulation(genes: Array[Dictionary], initial_slot: int, max_events: in
 	_initial_slot = clampi(initial_slot, 0, maxi(0, _genes.size() - 1))
 	_world = PREVIEW_WORLD.new()
 	_world.setup(_genes, _initial_slot)
+	# 预览环境是均匀静态的，场扩散是空操作 —— 跳过它，重建才不至于卡几秒。
+	_world.set("field_tick_enabled", false)
 	var accumulated_splits: Array[Dictionary] = []
 	var divisions: int = 0
 	var last_split_tick: int = 0
@@ -238,6 +263,9 @@ func _run_simulation(genes: Array[Dictionary], initial_slot: int, max_events: in
 				_states.append(_make_snapshot(divisions, caption, accumulated_splits.duplicate(true)))
 		# 无分裂草案（如默认 division_mass=1.0）不再空跑满 4000 tick。
 		if bool(_world.is_grown()) or int(_world.get_tick()) - last_split_tick >= IDLE_STOP_TICKS:
+			break
+		# v0.96.0：规模上限。无限生长的基因组会一路顶到 96 细胞 / 4000 tick。
+		if int(_world.get_cell_count()) >= PREVIEW_STOP_CELLS:
 			break
 	_max_tick = int(_world.get_tick())
 	# 时间轴范围 = 本次发育收尾 tick；停在改动前的时刻（首次构建即 t=0）。

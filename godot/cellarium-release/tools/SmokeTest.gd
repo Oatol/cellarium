@@ -145,6 +145,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://scripts/system/SimSnapshot.gd",
 	"res://scripts/system/WorkerSimEngine.gd",
 	"res://tools/WorkerEngineProbe.gd",
+	# v0.96.0：模式切换不得触发预览重建（曾因签名含 macro_draft 而每次切换跑 16.7 秒模拟）。
+	"res://tools/ModeSwitchProbe.gd",
 	"res://tools/ShardProbe.gd",
 	"res://tools/CollisionSoftProbe.gd",
 	"res://tools/CollisionRealProbe.gd",
