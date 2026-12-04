@@ -4,6 +4,75 @@
 
 ---
 
+## v0.94.0 — 收尾四项遗留（2026-12-04）
+
+**类型**：清理 + 渲染一致性修复 + UI 收尾。改原生 `cell_render_cache.cpp`、
+`CellPolygonBatchRenderer`、`EnvironmentManager`、`WorkerSimEngine`、`GameHUD`、`ToolCatalog`。
+
+### 1. 删掉三个假旋钮
+
+环境设置面板里的「黏度 / 重力 / 盐度」是 `writable: false` 的占位行，**背后根本没有字段** ——
+`EnvironmentManager` 里既没有这三个 `@export`，物理也从未读取。玩家转了不会有任何反应。
+整行移除（连同 ToolCatalog 的条目）。
+
+### 2. 删掉死字段 `food_lump_radius`
+
+v0.90 把食物改成单颗粒投放后，它只剩「声明 + 快照键 + apply_settings 分支」，
+**没有任何读取点**。已从 `EnvironmentManager`（声明 / 键表 / 分支）、`WorkerSimEngine`
+的参数同步表、`SmokeTest` 的用例里一并清除。
+
+顺带把 v0.90 新增的 `food_spawn_interval` / `food_smell_rate` / `food_source_interval`
+补进两张快照键表 —— 之前它们**没进快照**，worker 路径拿到的还是默认值。
+
+### 3. 渲染缓存 parity 从 52 项失败修到全绿
+
+`RenderCacheParityProbe` 长期 52 项失败、一直不在闸门清单里。这次查明是**两个真实分叉**：
+
+**a. 弦上限不一致。** GDScript 兜底路径每细胞最多 **4** 条共享弦，原生是 **12**
+（`kMaxShaderChords`，对应参数纹理每细胞 12 个弦 texel）。4 是参数纹理改版前的旧值。
+密排时一格挤 6 个邻居，第 5 条起的切面全被丢掉 —— **原生路径有平切面、兜底路径是圆**。
+GDScript 侧改成 12，抽成常量 `MAX_SHADER_CHORDS`。
+
+**b. 原生批几何少一圈内膜环。** v0.50.0 给 GDScript 批渲染加了「内膜环」（0.62r，
+让批渲染档与近景 `CellBase.tscn` 一致），**原生从没加**。所以「原生缓存开」与「关」
+两种情况下细胞外观不同。已在原生补上同式的一圈。
+
+结果：`checked=356056 failures=0`（此前 8344 项 / 52 失败；检查项变多是因为批顶点数
+终于一致，可以逐顶点比）。已登记进 `SCRIPT_MANIFEST`，不会再静默腐烂。
+
+### 4. 顶栏 / 工具坞 pill 化
+
+设计稿里顶栏是一排胶囊开关，实现是 Godot 默认方块按钮。现在统一走 `_apply_pill()`：
+圆角 13、细描边、**选中时青色半透明填充 + 青色文字**，覆盖顶栏面板开关与档位按钮。
+
+工具坞从 96 宽的居中按钮改成**全宽左对齐条目**（24 高、10 号字），分组标题改成
+`· 组名` 的小号弱色 —— 原来名字长一点就被截断。
+
+### 5. 顺带发现：worker 路径从 v0.80 起就没把位置写回主世界
+
+查 `WorkerEngineProbe` 的 `first_pos_match=false` 时挖出来的，是同一个「升精度漏改消费者」
+的连锁反应，涉及三处：
+
+| 位置 | 问题 |
+| --- | --- |
+| `WorkerSimEngine._packed_size` | 没有 `PackedFloat64Array` 分支 → 长度判成 **0** |
+| `WorkerSimEngine._copy_packed` | 同上，没有 float64 分支 → 命中不了任何分支，原样返回旧值 |
+| `SimSnapshot._array_size` / `_new_array_like` | 同上 → 快照 `array_counts` 记 0，float64 源被降级成 float32 |
+
+结果：`sync_main_state()` 里 `if count <= 0: continue` 把这七个 64 位数组（位置/速度/角速度）
+**全部跳过**，worker 算完的状态永远回不到主世界。修完后 `PROBE_VERDICT OK match=true`、
+`first_pos_match=true`。
+
+### 闸门
+
+`SmokeTest SCRIPTS=136 FAILURES=0`、`RenderCacheParityProbe 356056/0`（新入清单）、
+`NativeParityProbe OK`、`PhysicsStepParityProbe OK`、`CellParamsTextureProbe 9/0`、
+`ContactChordProbe 25/0`、`MinimapInputProbe 12/0`、`NeuralGraphProbe 12/0`、
+`NewDishProbe 8/0`、`GenomeLibraryProbe 26/0`、`GenomeLibraryUiProbe 13/0`、
+`WorkerEngineProbe OK`（用 `WorkerEngineProbe.tscn` 跑，`--script` 跑不了 Node 脚本）。
+
+---
+
 ## v0.93.0 — 基因库（2026-12-04）
 
 **类型**：新功能（设计稿最后一块）。新增 `GenomeLibrary.gd` / `GenomeLibraryPanel.gd`，

@@ -448,6 +448,19 @@ Dictionary CellRenderCache::rebuild(
 						nucleus_center + nucleus_unit[(point_index + 1) % nucleus_unit.size()] * static_cast<float>(nucleus_radius),
 						nucleus_color);
 			}
+			// v0.94.0：补一圈内膜环，与 GDScript 兜底路径（v0.50.0 加的）同式。
+			// 少了它，「原生缓存开」与「关」两种情况下细胞外观不同：一边有内环一边没有。
+			const double inner_radius = static_cast<double>(radii[index]) * 0.62;
+			if (inner_radius >= 2.0) {
+				Color inner_color = outline_colors[index];
+				inner_color.a = static_cast<float>(clamp_d(static_cast<double>(inner_color.a) * 0.45, 0.08, 0.5));
+				for (int point_index = 0; point_index < nucleus_unit.size(); ++point_index) {
+					append_segment(batch_vertices, batch_colors,
+							nucleus_center + nucleus_unit[point_index] * static_cast<float>(inner_radius),
+							nucleus_center + nucleus_unit[(point_index + 1) % nucleus_unit.size()] * static_cast<float>(inner_radius),
+							inner_color, 1.0);
+				}
+			}
 		}
 		for (int link_index = 0; link_index + 1 < links.size(); link_index += 2) {
 			append_segment(batch_vertices, batch_colors, links[link_index], links[link_index + 1], link_color, 2.0);

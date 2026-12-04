@@ -66,6 +66,11 @@ func get_array_count(name: String) -> int:
 
 
 func _array_size(source: Variant) -> int:
+	# v0.94.0：v0.80 把位置/速度/角速度升成 PackedFloat64Array，这里没有对应分支时
+	# 长度被判成 0 —— 快照的 `array_counts` 记 0，`sync_main_state` 直接 `continue` 跳过，
+	# worker 算完的位置永远回不到主世界（`WorkerEngineProbe` 的 first_pos_match=false）。
+	if source is PackedFloat64Array:
+		return (source as PackedFloat64Array).size()
 	if source is PackedFloat32Array:
 		return (source as PackedFloat32Array).size()
 	if source is PackedInt32Array:
@@ -79,7 +84,9 @@ func _array_size(source: Variant) -> int:
 
 func _new_array_like(source: Variant, capacity: int) -> Variant:
 	var result: Variant = null
-	if source is PackedFloat32Array:
+	if source is PackedFloat64Array:
+		result = PackedFloat64Array()
+	elif source is PackedFloat32Array:
 		result = PackedFloat32Array()
 	elif source is PackedInt32Array:
 		result = PackedInt32Array()
@@ -90,7 +97,9 @@ func _new_array_like(source: Variant, capacity: int) -> Variant:
 	else:
 		result = PackedFloat32Array()
 	# Variant 无法直接调用 resize，分派到具体类型。
-	if result is PackedFloat32Array:
+	if result is PackedFloat64Array:
+		(result as PackedFloat64Array).resize(capacity)
+	elif result is PackedFloat32Array:
 		(result as PackedFloat32Array).resize(capacity)
 	elif result is PackedInt32Array:
 		(result as PackedInt32Array).resize(capacity)

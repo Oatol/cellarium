@@ -1,7 +1,7 @@
 # 创生模拟器 · 会话交接文档
 
 > 面向**完全没有上下文的新对话**。读完本文件即可接手，不必翻历史聊天记录。
-> 本文件更新于 2026-12-04，最新版本标签 `v0.93.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
+> 本文件更新于 2026-12-04，最新版本标签 `v0.94.0`；工作区有**阶段 A 高倍速调度修复**、**阶段 B3 独立模拟线程（默认关闭）**，均已随 v0.47.0 发布，见 §4.1–§4.5。
 
 ---
 
@@ -54,7 +54,21 @@
 
 ### 最近版本（重点，都是真实窗口分段计时驱动，全部逐位闸门通过）
 
-**v0.93.0 — 基因库（当前版本）**
+**v0.94.0 — 收尾四项遗留（当前版本）**
+- 删三个假旋钮（黏度/重力/盐度：背后没有字段、物理不读）；
+  删死字段 `food_lump_radius`（v0.90 后无读取点，含声明/键表/分支/worker 表/测试）；
+  把 v0.90 的三个食物参数补进快照键表（之前没进，worker 拿的是默认值）。
+- **渲染 parity 修到全绿**：GDScript 弦上限 4 → 12（与原生 `kMaxShaderChords` 一致，
+  密排时第 5 条起的切面原本被丢）；原生补上 v0.50.0 只有 GDScript 才有的「内膜环」。
+  `RenderCacheParityProbe 356056/0`，已入 `SCRIPT_MANIFEST`。
+- 顶栏 / 档位 / 工具坞统一 pill 样式（`_apply_pill`）；工具坞改全宽左对齐条目。
+- **顺带修：worker 路径从 v0.80 起没把位置写回主世界。** `_packed_size` / `_copy_packed`
+  （`WorkerSimEngine`）与 `_array_size` / `_new_array_like`（`SimSnapshot`）都缺
+  `PackedFloat64Array` 分支 → 长度判 0 → `sync_main_state` 整段 `continue` 跳过。
+  修完后 `WorkerEngineProbe` 从 FAIL 变 `OK match=true`。
+- `SmokeTest 136/0`。
+
+**v0.93.0 — 基因库**
 - `GenomeLibrary.gd`：`user://genomes/*.genome.json`，显式字段 + `schema: 1`。
   **不用 `var_to_bytes`**（改字段名就读不回来）；先写标量最后写 `modes`
   （`set_modes()` 按 flags 校验）；Packed 数组存成 JSON 数组并重建类型。

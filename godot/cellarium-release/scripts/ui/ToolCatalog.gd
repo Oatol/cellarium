@@ -65,9 +65,6 @@ static func substrate() -> Array[Dictionary]:
 		{"n":"氧气分数", "k":"oxygen_fraction", "v":0.0, "min":0.0, "max":1.0, "step":0.01, "writable":true, "section":"氧气与温度 · OXYGEN", "tip":"Macro 氧气分布预览对应的场初值"},
 		{"n":"温度", "k":"temperature", "v":273.0, "min":260.0, "max":320.0, "step":1.0, "writable":true, "section":"氧气与温度 · OXYGEN", "tip":"v1.0 §2.2 温度场初值，不是 Macro 叙事温度档位"},
 		{"n":"最大发育深度", "k":"max_dev_depth", "v":12, "min":0, "max":64, "step":1, "writable":true, "section":"实验条件 · SETTINGS", "tip":"发育程序深度上限"},
-		{"n":"黏度", "k":"viscosity", "v":0.35, "min":0.0, "max":1.0, "step":0.01, "writable":false, "section":"实验条件 · SETTINGS", "tip":"Macro seekBar_viscosity；物理在 Godot 侧尚未接入"},
-		{"n":"重力", "k":"gravity", "v":0.1, "min":0.0, "max":1.0, "step":0.01, "writable":false, "section":"实验条件 · SETTINGS", "tip":"Macro seekBar_grav；静态证据"},
-		{"n":"盐度", "k":"salinity", "v":0.3, "min":0.0, "max":1.0, "step":0.01, "writable":false, "section":"实验条件 · SETTINGS", "tip":"Macro seekBar_salinity；静态证据"},
 	]
 
 static func lenses() -> Array[String]:

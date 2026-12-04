@@ -208,7 +208,8 @@ func _build_panel_toggles() -> void:
 		return
 	var separator: Label = Label.new()
 	separator.text = "│ 面板"
-	separator.add_theme_font_size_override("font_size", 11)
+	separator.add_theme_font_size_override("font_size", 10)
+	separator.add_theme_color_override("font_color", Color("#556863"))
 	row.add_child(separator)
 	var definitions: Array = [
 		["工具", "ToolDock"],
@@ -436,7 +437,35 @@ func _make_button(text_value: String, tooltip_value: String) -> Button:
 	# 用户点过一次「培养基灭菌」后，按住 Space 想暂停就会连带把皿里细胞全清了。
 	# 工具/档位按钮的键盘入口统一走 ToolCatalog 的 `key` 字段（Main 分发）。
 	button.focus_mode = Control.FOCUS_NONE
+	# v0.94.0：设计稿的 pill 风格 —— 圆角胶囊、细描边、选中时青色填充。
+	# 统一走这里，顶栏面板开关 / 档位 / 工具坞三处一次到位。
+	_apply_pill(button)
 	return button
+
+## 胶囊按钮样式。`radius` 取高度一半即为全圆角（26 高 → 13）。
+func _apply_pill(button: Button, radius: int = 13) -> void:
+	button.add_theme_stylebox_override("normal", _pill_box(Color(0.0, 0.0, 0.0, 0.0), Color("#1d2f2a"), radius))
+	button.add_theme_stylebox_override("hover", _pill_box(Color("#16241f"), Color("#27403a"), radius))
+	button.add_theme_stylebox_override("pressed", _pill_box(Color(0.36, 0.88, 0.75, 0.18), Color(0.36, 0.88, 0.75, 0.72), radius))
+	button.add_theme_stylebox_override("hover_pressed", _pill_box(Color(0.36, 0.88, 0.75, 0.26), Color(0.36, 0.88, 0.75, 0.9), radius))
+	button.add_theme_stylebox_override("disabled", _pill_box(Color(0.0, 0.0, 0.0, 0.0), Color(0.12, 0.18, 0.16), radius))
+	button.add_theme_color_override("font_color", Color("#8fa8a2"))
+	button.add_theme_color_override("font_hover_color", Color("#dbe9e5"))
+	button.add_theme_color_override("font_pressed_color", Color("#5ce0c0"))
+	button.add_theme_color_override("font_hover_pressed_color", Color("#5ce0c0"))
+	button.add_theme_font_size_override("font_size", 11)
+
+func _pill_box(fill: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var box: StyleBoxFlat = StyleBoxFlat.new()
+	box.bg_color = fill
+	box.border_color = border
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(radius)
+	box.content_margin_left = 9.0
+	box.content_margin_right = 9.0
+	box.content_margin_top = 3.0
+	box.content_margin_bottom = 3.0
+	return box
 
 func _build_modes() -> void:
 	var row: Node = get_node_or_null(mode_row_path)
@@ -445,6 +474,8 @@ func _build_modes() -> void:
 	for i in range(_modes.size()):
 		var mode: Dictionary = _modes[i]
 		var button: Button = _make_button(str(mode.get("n", "?")), "%s · %s" % [mode.get("en", "?"), mode.get("note", "")])
+		# 与顶栏开关同高同圆角，排在一起才是一条完整的胶囊带。
+		button.custom_minimum_size = Vector2(78, 26)
 		button.toggle_mode = true
 		button.set_meta("index", i)
 		button.pressed.connect(_on_mode_pressed.bind(i))
@@ -458,8 +489,9 @@ func _build_tools() -> void:
 	var groups: Array[Dictionary] = CATALOG.call("groups")
 	for group in groups:
 		var header: Label = Label.new()
-		header.text = "■ " + str(group.get("label", ""))
-		header.add_theme_font_size_override("font_size", 13)
+		header.text = "· " + str(group.get("label", "")).to_upper()
+		header.add_theme_font_size_override("font_size", 9)
+		header.add_theme_color_override("font_color", Color("#556863"))
 		host.add_child(header)
 		for i in range(_tools.size()):
 			var tool: Dictionary = _tools[i]
@@ -469,6 +501,12 @@ func _build_tools() -> void:
 			var tip: String = "%s · %s\n%s\n[%s]" % [tool.get("en", "?"), tool.get("mode", "?"), tool.get("desc", "?"), tool.get("kind", "?")]
 			var button: Button = _make_button(label_text, tip)
 			button.toggle_mode = true
+			# v0.94.0：工具坞按设计稿做成全宽左对齐的条目（原来是 96 宽的居中按钮，
+			# 名字长一点就被截断）。
+			button.custom_minimum_size = Vector2(0, 24)
+			button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			button.add_theme_font_size_override("font_size", 10)
 			button.set_meta("index", i)
 			button.pressed.connect(_on_tool_pressed.bind(i))
 			host.add_child(button)

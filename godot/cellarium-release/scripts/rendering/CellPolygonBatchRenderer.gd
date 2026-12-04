@@ -5,6 +5,9 @@ extends Node2D
 
 const CATALOG: RefCounted = preload("res://scripts/rendering/CellVisualCatalog.gd")
 const CHORDS: RefCounted = preload("res://scripts/rendering/CellContactChords.gd")
+## v0.94.0：每细胞最多几条共享弦。必须与原生 `cell_render_cache.cpp` 的
+## `kMaxShaderChords` 一致，否则两条渲染路径的切面数量不同（参数纹理每细胞 12 个 texel）。
+const MAX_SHADER_CHORDS: int = 12
 const SHAPE: RefCounted = preload("res://scripts/core/data/CellShape.gd")
 const CELL_PHYSICS: RefCounted = preload("res://scripts/system/CellPhysics.gd")
 const CELL_SCENE_RENDERER: RefCounted = preload("res://scripts/rendering/CellSceneRenderer.gd")
@@ -305,7 +308,10 @@ func _rebuild_cache_gdscript() -> void:
 		var effective_radius: float = maxf(1.0, radius * scale_value)
 		var unit: PackedVector2Array = unit_circle
 		## v0.30.0 大规模 LOD：无 Dictionary 的共享弦。端点仍由同一圆-圆解析式给出，
-		## 但直接生成局部归一化端点，最多 8 条；近景 CellBase 仍走完整 A[] 管线。
+		## 但直接生成局部归一化端点；近景 CellBase 仍走完整 A[] 管线。
+		## v0.94.0：上限从 **4** 提到 **12**，与原生 `kMaxShaderChords` 对齐。
+		## 4 是参数纹理改版前的旧值 —— 密排时（一格里挤 6 个邻居）第 5 条起的切面
+		## 全被丢掉，表现为「原生路径有平切面、GDScript 兜底路径是圆」，两者外观不一致。
 		var local_a: PackedVector2Array = PackedVector2Array()
 		var local_b: PackedVector2Array = PackedVector2Array()
 		var cell_x: int = floori(pos_x[cell_index] / cell_size)
@@ -319,7 +325,7 @@ func _rebuild_cache_gdscript() -> void:
 				for neighbor in bucket:
 					if neighbor == cell_index or neighbor >= alive.size() or alive[neighbor] == 0:
 						continue
-					if local_a.size() >= 4:
+					if local_a.size() >= MAX_SHADER_CHORDS:
 						continue
 					var chord: PackedVector2Array = _circle_chord_local(
 						center, effective_radius,
@@ -329,7 +335,7 @@ func _rebuild_cache_gdscript() -> void:
 						local_a.append(chord[0])
 						local_b.append(chord[1])
 		var wall: PackedVector2Array = _wall_chord_local(center, effective_radius, dish_center, dish_radius)
-		if wall.size() == 2 and local_a.size() < 4:
+		if wall.size() == 2 and local_a.size() < MAX_SHADER_CHORDS:
 			local_a.append(wall[0])
 			local_b.append(wall[1])
 		_last_chord_count += local_a.size()

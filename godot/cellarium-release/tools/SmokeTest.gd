@@ -135,6 +135,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	# v0.93.0：基因组库（文件往返 + 面板与编辑器接线）。
 	"res://tools/GenomeLibraryProbe.gd",
 	"res://tools/GenomeLibraryUiProbe.gd",
+	# v0.94.0：渲染缓存 parity（原生 vs GDScript 兜底）。此前 52 项失败，已修到全绿。
+	"res://tools/RenderCacheParityProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
@@ -1185,7 +1187,7 @@ func _check_environment_settings() -> bool:
 	var env: Node = instance.get_node("Simulation/EnvironmentManager")
 	var field: RefCounted = env.get("field") as RefCounted
 	var settings: Dictionary = env.call("get_environment_settings") as Dictionary
-	for key in ["light_source_mode", "light_range", "light_angle_deg", "light_falloff", "food_spawn_amount", "food_lump_radius", "food_layer"]:
+	for key in ["light_source_mode", "light_range", "light_angle_deg", "light_falloff", "food_spawn_amount", "food_spawn_interval", "food_layer"]:
 		if not settings.has(key):
 			push_error("SmokeTest: environment settings missing key " + key)
 			instance.queue_free(); return false
@@ -1212,7 +1214,6 @@ func _check_environment_settings() -> bool:
 	# 确定型食物源：同一 tick 重放必须得到同一场 hash，且确实向营养场注入质量。
 	env.set("nutrient_density", 0.0)
 	env.set("food_spawn_amount", 0.2)
-	env.set("food_lump_radius", 2)
 	env.call("apply_environment_preset")
 	env.call("apply_nutrient_sources", 42)
 	var first_hash: int = int(field.call("get_state_hash"))

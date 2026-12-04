@@ -55,7 +55,8 @@ const OM_EXPORT_KEYS: Array[String] = [
 const ENV_SETTING_KEYS: Array[String] = [
 	"nutrient_density", "temperature", "oxygen_fraction", "max_dev_depth",
 	"light_intensity", "light_source_mode", "light_range", "light_angle_deg", "light_falloff",
-	"food_spawn_amount", "food_lump_radius", "food_layer", "food_coated_ratio",
+	"food_spawn_amount", "food_spawn_interval", "food_smell_rate",
+	"food_source_interval", "food_layer", "food_coated_ratio",
 	"dish_center", "dish_radius",
 ]
 
@@ -530,6 +531,10 @@ func _write_snapshot(target: int) -> void:
 
 
 func _packed_size(source: Variant) -> int:
+	# v0.94.0：缺 PackedFloat64Array 分支时，位置/速度这些 64 位数组会被判成长度 0，
+	# 于是 `_copy_packed` 直接原样返回 —— 连补上的拷贝分支都走不到。
+	if source is PackedFloat64Array:
+		return (source as PackedFloat64Array).size()
 	if source is PackedFloat32Array:
 		return (source as PackedFloat32Array).size()
 	if source is PackedInt32Array:
@@ -559,6 +564,18 @@ func _copy_packed(src: Variant, dst: Variant, count: int) -> Variant:
 		for i in range(count):
 			d[i] = s[i]
 		return d
+	# v0.94.0：v0.80 把位置/速度/角速度升成了 PackedFloat64Array，这里却没有对应分支 ——
+	# 于是 `sync_main_state` 对这七个数组**静默跳过**（返回值仍是旧值），worker 算完的结果
+	# 永远回不到主世界。`WorkerEngineProbe` 的 `first_pos_match=false` 就是它。
+	if dst is PackedFloat64Array:
+		var d_f: PackedFloat64Array = dst as PackedFloat64Array
+		var s_f: PackedFloat64Array = src as PackedFloat64Array
+		if s_f == null:
+			return d_f
+		d_f.resize(count)
+		for i in range(count):
+			d_f[i] = s_f[i]
+		return d_f
 	if dst is PackedInt32Array:
 		var d_i: PackedInt32Array = dst as PackedInt32Array
 		var s_i: PackedInt32Array = src as PackedInt32Array

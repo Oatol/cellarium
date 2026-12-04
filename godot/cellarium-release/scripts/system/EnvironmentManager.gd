@@ -13,7 +13,8 @@ const FIELD_CHANNEL_COUNT: int = 5
 const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 	"nutrient_density", "temperature", "oxygen_fraction", "max_dev_depth",
 	"light_intensity", "light_source_mode", "light_range", "light_angle_deg", "light_falloff",
-	"food_spawn_amount", "food_lump_radius", "food_layer", "food_coated_ratio",
+	"food_spawn_amount", "food_spawn_interval", "food_smell_rate",
+	"food_source_interval", "food_layer", "food_coated_ratio",
 	"food_source_count", "food_source_rate", "food_source_radius", "food_source_ring",
 ]
 
@@ -49,7 +50,6 @@ const ENVIRONMENT_SETTING_KEYS: Array[String] = [
 @export_range(0.0, 0.2, 0.0005) var food_smell_rate: float = 0.004
 ## 固定食物中心的投放间隔（tick）。
 @export_range(1, 600, 1) var food_source_interval: int = 30
-@export_range(0, 8, 1) var food_lump_radius: int = 2
 @export_range(0.0, 1.0, 0.01) var food_layer: float = 0.5
 ## 静态证据字段：Macro 有涂层比例，本项目暂不进物理，仅随快照保存。
 @export_range(0.0, 1.0, 0.01) var food_coated_ratio: float = 0.0
@@ -260,8 +260,6 @@ func apply_environment_settings(settings: Dictionary) -> bool:
 			continue
 		if key == "light_source_mode":
 			light_source_mode = clampi(int(settings[key]), 0, 2)
-		elif key == "food_lump_radius":
-			food_lump_radius = clampi(int(settings[key]), 0, 8)
 		elif key == "max_dev_depth":
 			max_dev_depth = clampi(int(settings[key]), 0, 64)
 		else:
