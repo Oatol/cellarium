@@ -122,6 +122,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/CellTypeProbe.gd",
 	# v0.90.0：食物必须是有限实体（颗粒质量即能量，吃完消失，营养场不再供能）。
 	"res://tools/FoodIntakeProbe.gd",
+	# v0.91.3：小地图交互（点击跳转 / 滚轮缩放 / 视野框随 zoom 变化）。
+	"res://tools/MinimapInputProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",

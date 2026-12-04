@@ -4,6 +4,56 @@
 
 ---
 
+## v0.91.3 — 修小地图「点击跳转 / 滚轮缩放」无效（2026-12-04）
+
+**类型**：BUG 修复。只改 `Minimap.gd`，新增 `MinimapInputProbe`。
+
+### 根因：两个节点路径都指向了不存在的位置
+
+`Minimap` 挂在 `UI` 下，而脚本里的默认导出路径是：
+
+```gdscript
+@export var camera_path: NodePath = ^"../Camera2D"                    # → UI/Camera2D
+@export var organism_manager_path: NodePath = ^"../Simulation/OrganismManager"  # → UI/Simulation/...
+```
+
+**这两个节点都在 `Main/` 下，不在 `UI/` 下**，所以 `get_node_or_null` 全部返回 null。
+
+而点击跳转与滚轮缩放都是这么写的：
+
+```gdscript
+if camera != null:
+    camera.set("position", ...)
+```
+
+`camera == null` → **整段静默跳过**。拖动与关闭由 `PanelChrome` 负责、与 camera 无关，
+所以只有那两个功能是好的 —— 与用户观察完全一致。
+
+### 改法
+
+1. 导出路径改成从场景根写绝对路径（`/root/Main/Camera2D` 等）；
+2. `_find_node()`：绝对路径找不到时退回「`current_scene` + 相对路径」，再退回本节点相对路径；
+3. `_resolve_camera()`：**优先 `get_viewport().get_camera_2d()`** —— 这条不依赖任何路径，
+   也是唯一保证拿到「正在渲染那个相机」的方式；
+4. `_attach_canvas()` 里再解析一次（`_ready` 时视口可能还没有活动相机）。
+
+### 闸门（新增）
+
+`tools/MinimapInputProbe.gd`（10 项）：实例化 `main.tscn`，给 `_on_canvas_input` 喂合成事件：
+
+- 相机 / 个体管理器必须被解析到（null 时点击与滚轮会被静默跳过，这是本次 bug 的形态）
+- 画布必须有真实尺寸（> 40×40）
+- 点画布右侧 → 相机 x 明显增大
+- 滚轮上 → zoom 增大；滚轮下 → zoom 减小
+- 视野框随 zoom 收窄（4× → 8×）
+
+注意：视野框在 1920 视口、zoom 2× 时会被钳到满皿宽（可见世界宽 960 > 皿直径 480），
+所以判据要用 4× 与 8× 比较，2× 与 4× 会算出同一个值。
+
+`SmokeTest SCRIPTS=127 FAILURES=0`。
+
+---
+
 ## v0.91.2 — 小地图挪到右上角 + 真正可交互（2026-12-03）
 
 **类型**：BUG 修复 + 布局调整。只改 `Minimap.gd`。

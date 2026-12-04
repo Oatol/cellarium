@@ -12,9 +12,13 @@ extends PanelContainer
 
 const CELL_VISUAL_SCRIPT: Script = preload("res://scripts/rendering/CellVisualCatalog.gd")
 
-@export var organism_manager_path: NodePath = ^"../Simulation/OrganismManager"
-@export var environment_path: NodePath = ^"../Simulation/EnvironmentManager"
-@export var camera_path: NodePath = ^"../Camera2D"
+## v0.91.3：节点路径改成**从场景根**取。本节点挂在 `UI` 下，原来的 `../Camera2D`
+## 解析成 `UI/Camera2D`、`../Simulation/OrganismManager` 解析成 `UI/Simulation/...`，
+## 两个都不存在 → `camera == null`。而点击跳转与滚轮缩放都走 `camera`，
+## 于是整段静默跳过（拖动/关闭由 `PanelChrome` 负责，不受影响，所以只有那两个是好的）。
+@export var organism_manager_path: NodePath = ^"/root/Main/Simulation/OrganismManager"
+@export var environment_path: NodePath = ^"/root/Main/Simulation/EnvironmentManager"
+@export var camera_path: NodePath = ^"/root/Main/Camera2D"
 ## 重绘间隔（帧）。60fps 下 10 帧 ≈ 6 Hz，足够看清种群轮廓。
 @export var redraw_interval: int = 10
 ## 最多画多少个点。超过就按步长抽样，避免上千次 draw_circle。
@@ -39,9 +43,9 @@ func _ready() -> void:
 	offset_right = 12.0 + 200.0
 	offset_bottom = -36.0
 	offset_top = -36.0 - 268.0
-	organism_manager = get_node_or_null(organism_manager_path)
-	environment_manager = get_node_or_null(environment_path)
-	camera = get_node_or_null(camera_path)
+	organism_manager = _find_node(organism_manager_path, "Simulation/OrganismManager")
+	environment_manager = _find_node(environment_path, "Simulation/EnvironmentManager")
+	camera = _resolve_camera()
 	_resolve_dish()
 	_canvas = Control.new()
 	_canvas.name = "MapCanvas"
@@ -69,6 +73,12 @@ func _attach_canvas() -> void:
 		parent.remove_child(_canvas)
 	if _canvas.get_parent() == null:
 		host.add_child(_canvas)
+	# 再解析一次：`_ready` 时视口可能还没有活动相机（`get_camera_2d()` 返回 null）。
+	if camera == null:
+		camera = _resolve_camera()
+		_resolve_dish()
+	if organism_manager == null:
+		organism_manager = _find_node(organism_manager_path, "Simulation/OrganismManager")
 	_place_top_right()
 	var viewport: Viewport = get_viewport()
 	if viewport != null and not viewport.size_changed.is_connected(_place_top_right):
@@ -82,6 +92,29 @@ func _place_top_right() -> void:
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
 	size = target_size
 	position = Vector2(viewport_rect.size.x - target_size.x - 12.0, 96.0)
+
+## 先按导出的绝对路径找；找不到再退回「场景根 + 相对路径」，最后退回本节点的相对路径。
+## 场景根名改过（或本节点被挪到别处）时仍然能定位。
+func _find_node(primary: NodePath, scene_relative: String) -> Node:
+	var found: Node = get_node_or_null(primary)
+	if found != null:
+		return found
+	var scene: Node = get_tree().current_scene
+	if scene != null:
+		found = scene.get_node_or_null(scene_relative)
+		if found != null:
+			return found
+	return get_node_or_null("../" + scene_relative)
+
+## 相机：优先问视口「当前活动的 Camera2D」—— 这条不依赖任何路径，
+## 也是唯一保证拿到正在渲染那个相机的方式。
+func _resolve_camera() -> Node:
+	var viewport: Viewport = get_viewport()
+	if viewport != null:
+		var active: Camera2D = viewport.get_camera_2d()
+		if active != null:
+			return active
+	return _find_node(camera_path, "Camera2D")
 
 func _resolve_dish() -> void:
 	if camera != null:
