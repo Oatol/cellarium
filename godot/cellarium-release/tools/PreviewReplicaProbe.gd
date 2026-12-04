@@ -82,15 +82,18 @@ func _initialize() -> void:
 	root.add_child(inst)  # SceneTree.root：触发 _ready 连接时间轴信号
 	await process_frame   # 等 _ready 完成，时间轴信号才连上
 	var modes: Array = [
-		{"name": "M1", "cell_type": 0, "division_mass": 0.05, "split_ratio": 0.5,
+		{"name": "M1", "cell_type": 4, "division_mass": 0.05, "split_ratio": 0.5,
 		 "child1_mode": 0, "child2_mode": 0, "child1_angle": 0.0, "child2_angle": 0.25,
 		 "make_glue": true, "initial": true, "telomere": -1},
 	]
 	inst.call("set_program", [], {}, true, modes)
 	_check(int(inst.call("get_current_tick")) == 0, "预览时间轴默认 t=0（避免一拖就重跑）")
-	var nstate: int = int(inst.call("get_state_count"))
-	_check(nstate >= 2, "GenomePreview 多模式真实模拟状态 >=2 (got " + str(nstate) + ")")
-	var cells_last: int = int(inst.call("get_cell_count_at", nstate - 1))
+	# v0.97.0：位置 0 = 合子、零步；发育由拖动时间轴触发。
+	_check(int(inst.call("get_division_count")) == 0, "set_program 零步（不预跑发育）")
+	inst.call("seek_to_tick", int(inst.call("get_max_tick")))
+	var divs: int = int(inst.call("get_division_count"))
+	_check(divs >= 1, "拖动时间轴后产生真实分裂 (got " + str(divs) + ")")
+	var cells_last: int = int(inst.call("get_current_cell_count"))
 	_check(cells_last >= 2, "GenomePreview 末态细胞 >=2 (got " + str(cells_last) + ")")
 	# 5) v0.24.0：细胞膜弦——分裂时刻应有圆-圆相交弦（世界坐标端点）。
 	var w3 = _make_world(script, [gene])

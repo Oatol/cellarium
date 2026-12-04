@@ -39,7 +39,15 @@ var _initial_slot: int = 0
 var _tick: int = 0
 var _last_division_ticks: Dictionary = {}   # cell_index -> division_tick（用于派生分裂事件）
 var _pending_splits: Array[Dictionary] = []
-var _accum_splits: Array[Dictionary] = []   # 从合子到当前 tick 的全部分裂（供连续时间轴指示器）
+## v0.97.0：累计分裂计数与第一次分裂角（替代原先的里程碑快照数组）。
+var _division_count: int = 0
+var _first_split_angle: float = -1.0
+var _last_split_tick: int = 0
+## 发育完成（静止）判据。0 = 关闭，探针/回归保持「跑到 MAX_TICKS」的旧行为。
+var settle_cell_limit: int = 0
+var settle_idle_ticks: int = 0
+var _settled: bool = false
+var _settle_tick: int = -1
 
 func _init() -> void:
 	pass
@@ -118,7 +126,11 @@ func setup(genes: Array, initial_mode: int = 0) -> void:
 	_tick = 0
 	_last_division_ticks = {}
 	_pending_splits.clear()
-	_accum_splits.clear()
+	_division_count = 0
+	_first_split_angle = -1.0
+	_last_split_tick = 0
+	_settled = false
+	_settle_tick = -1
 	_sync_division_ticks()
 
 func _build_genome() -> RefCounted:
@@ -170,15 +182,20 @@ func _local(p: Vector2) -> Vector2:
 ## 连续时间定位（Cell Lab J4 的 Z/T 断点缓存机制）：
 ## 目标 tick 大于当前 → 从当前状态续跑增量；小于当前 → 重置世界从合子重跑。
 ## 供 GenomePreview 的连续时间滑块拖动调用，渲染的是该 tick 的真实模拟状态。
+## v0.97.0：发育完成后状态静止，直接把时钟推到目标 tick，不再空转物理 ——
+## 于是「拖到时间轴最右」是 O(1)，不需要先跑完整段发育。
 func advance_to(target_tick: int) -> void:
 	if _mgr == null:
 		return
 	target_tick = clampi(target_tick, 0, MAX_TICKS)
 	if target_tick < _tick:
 		setup(_genes, _initial_slot)
-	while _tick < target_tick and not is_grown():
+	if _settled:
+		_tick = target_tick
+		return
+	while _tick < target_tick and not _settled and not is_grown():
 		step()
-		consume_splits()   # 把本 tick 的分裂并入累计表，供连续时间轴指示器渲染
+		consume_splits()   # 清空本 tick 的待处理分裂（指示器由 snapshot_split_indicators 派生）
 
 ## 跑一个真实主 tick。分裂事件从 cell_division_tick 变化派生（只读）。
 ## v0.96.0：可选跳过场 tick。预览用的实验室环境是**均匀且静态**的（全皿光照 1.0、
@@ -189,7 +206,7 @@ var field_tick_enabled: bool = true
 
 func step() -> void:
 	_pending_splits.clear()
-	if _mgr == null or is_grown():
+	if _mgr == null or _settled or is_grown():
 		return
 	_mgr.call("advance_physics_tick", DT)
 	if field_tick_enabled:
@@ -197,6 +214,39 @@ func step() -> void:
 	_tick += 1
 	_collect_splits()
 	_sync_division_ticks()
+	_update_settle()
+
+## 发育完成的判据（只在启用时生效，探针默认关闭）。
+## 一旦置位，`step()` 变成空操作、`advance_to` 只推进时钟 —— 这正是「拖到最右不卡」的来源。
+func _update_settle() -> void:
+	if _settled:
+		return
+	if is_grown():
+		_mark_settled()
+		return
+	if settle_cell_limit > 0 and get_cell_count() >= settle_cell_limit:
+		_mark_settled()
+		return
+	if settle_idle_ticks > 0 and _tick - _last_split_tick >= settle_idle_ticks:
+		_mark_settled()
+
+func _mark_settled() -> void:
+	_settled = true
+	_settle_tick = _tick
+
+func is_settled() -> bool:
+	return _settled
+
+func get_settle_tick() -> int:
+	return _settle_tick
+
+## 合子以来的累计分裂次数（真实派生，不是快照计数）。
+func get_division_count() -> int:
+	return _division_count
+
+## 第一次分裂的记录角（0..TAU）；没有分裂过返回 -1。
+func get_first_split_angle() -> float:
+	return _first_split_angle
 
 func _cells() -> RefCounted:
 	return _mgr.get("cells") as RefCounted
@@ -233,7 +283,9 @@ func _collect_splits() -> void:
 			# 所以本字段不是那次分裂的真实轴。它只用于里程碑计数与 `accumulated_splits` 记录，
 			# **不要拿去渲染**。真实分裂轴的正确性由 `tools/SplitAxisProbe.gd` 保证（瞬间 axis_dy=0）。
 			var axis_sign: float = -1.0 if bool(gene.get("child1_mirror", false)) else 1.0
-			var angle: float = float(cells.call("get_orientation", i)) 				+ axis_sign * TAU * clampf(float(gene.get("child2_angle", 0.0)), 0.0, 1.0)
+			# v0.97.0：归一化到 0..TAU。朝向 + 子代角可能超过一圈，范围断言不该被这个坑到；
+			# 绘制走 cos/sin，归一化与否结果相同。
+			var angle: float = fposmod(float(cells.call("get_orientation", i)) 				+ axis_sign * TAU * clampf(float(gene.get("child2_angle", 0.0)), 0.0, 1.0), TAU)
 			_pending_splits.append({
 				"pos": _local(Vector2(pos_x[i], pos_y[i])),
 				"angle": angle,
@@ -244,6 +296,13 @@ func _collect_splits() -> void:
 				"gene_slot": mode_id,
 				"zygote": mode_id == _initial_slot,
 			})
+	if _pending_splits.is_empty():
+		return
+	_division_count += _pending_splits.size()
+	_last_split_tick = _tick
+	if _first_split_angle < 0.0:
+		# 归一化到 0..TAU：分裂后母朝向 + 子代角可能超过一圈，范围断言不该被这个坑到。
+		_first_split_angle = fposmod(float((_pending_splits[0] as Dictionary).get("angle", 0.0)), TAU)
 
 func _sync_division_ticks() -> void:
 	var cells: RefCounted = _cells()
@@ -385,17 +444,8 @@ func snapshot_links() -> Array[Dictionary]:
 func consume_splits() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for entry in _pending_splits:
-		var duplicate: Dictionary = (entry as Dictionary).duplicate(true)
-		result.append(duplicate)
-		_accum_splits.append(duplicate)
-	_pending_splits.clear()
-	return result
-
-## 从合子到当前 tick 的累计分裂事件（连续时间轴指示器用；只读）。
-func snapshot_accumulated_splits() -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for entry in _accum_splits:
 		result.append((entry as Dictionary).duplicate(true))
+	_pending_splits.clear()
 	return result
 
 ## Cell Lab Macro j4.I()：逐**当前细胞**派生「下一次分裂会变成什么」的指示点。
@@ -416,7 +466,7 @@ func snapshot_split_indicators() -> Array[Dictionary]:
 			continue
 		# v0.50.0：Cell Lab d7 = cell.k + (镜像?-1:1)*Gene.d，分裂轴相对母细胞朝向。
 		var axis_sign: float = -1.0 if bool(gene.get("child1_mirror", false)) else 1.0
-		var angle: float = float(cells.call("get_orientation", i)) 			+ axis_sign * TAU * clampf(float(gene.get("child2_angle", 0.0)), 0.0, 1.0)
+		var angle: float = fposmod(float(cells.call("get_orientation", i)) 			+ axis_sign * TAU * clampf(float(gene.get("child2_angle", 0.0)), 0.0, 1.0), TAU)
 		result.append({
 			"pos": _local(Vector2(pos_x[i], pos_y[i])),
 			"angle": angle,

@@ -4,6 +4,65 @@
 
 ---
 
+## v0.97.0 — 预览时间轴改「固定上限 + 零步起点」，删掉里程碑快照数组（2026-12-04）
+
+**类型**：结构改造 + 死代码清理。改 `GenomePreview.gd` / `PreviewWorld.gd`，更新三个探针。
+
+### 改了什么
+
+`v0.96.0` 只是让「切模式」不再误判重建，但**改任何参数仍然要跑完整段发育**：`_run_simulation()`
+必须跑到发育结束才能反推时间轴长度 `_max_tick`。这一版把时间轴模型整个换掉：
+
+| | v0.96.0 | v0.97.0 |
+| --- | --- | --- |
+| 时间轴上限 | 跑完发育后的 tick | 常量 `PREVIEW_TIMELINE_TICKS = 900` |
+| `set_program` | 跑完整段发育（约 74–4000 tick） | **只重置世界到合子，零步** |
+| 位置 0 | 合子（但要先跑完整段才知道范围） | 合子，且**不需要跑** |
+| 拖到最右 | 再跑一遍 | 发育完成后 O(1)（只推进时钟） |
+| 改参数耗时 | 数十 ms（含完整重建） | **0.1 ms** |
+
+对应 Cell Lab Macro 的 `previewTimeHours`：`iMax` 由常量算出，`t=0` 是零步起点，
+向前拖从当前状态续跑、向后拖重置重跑（J4 的 Z/T 缓存）。**发育完成的判据下沉到
+`PreviewWorld`**（`settle_cell_limit` / `settle_idle_ticks`，0 = 关闭，探针行为不变），
+一旦静止，`advance_to()` 直接把时钟推到目标 tick，不再空转物理。
+
+拖到右端且已发育完成时，时间轴范围收到真实完成 tick —— 此刻滑块本来就在最右，
+视觉上不跳；长发育基因组到右端仍未完成则按 1.5× 扩范围（上限 4000）。
+
+### 删掉 `_states` 里程碑数组
+
+它当初只为「上一步/下一步」按钮存在，按钮在 v0.26.0 就换成了连续滑块。剩下的唯一
+价值是给探针一个可数的索引，而那个索引混了两种语义：**里程碑里的 `splits` 是累计分裂
+日志，当前状态的 `splits` 是每个细胞的待分裂指示器**，同一个 getter 在两种 tick 上返回
+不同东西。现在只保留两个标量（`get_division_count()` / `get_first_split_angle()`），
+其余 getter 一律读当前快照。同时删掉零调用者的 `step_forward` / `step_back` /
+`get_cursor` / `is_playing` / `set_playing`，以及只写不读的 `_accum_splits`
+（每次分裂都往里追加，从不清空）。
+
+顺带：`_collect_splits()` 与 `snapshot_split_indicators()` 的分裂角改为 `fposmod(…, TAU)`。
+「朝向 + 子代角」可以超过一圈，`PreviewReplicaProbe` 的 0..TAU 范围断言一直因此红着。
+
+### 暴露出来的真问题：实验室环境里细胞会饿死
+
+时间轴末端现在显示的是**真实末态**，不再是「末次分裂快照」。于是发现：类型 0（合子/
+干细胞）的基因组在预览实验室环境里**稳定饿死** —— 只有 `CELL_TYPE_PHOTOCYTE = 4` 才
+从光照场取能，而实验室无食物投放。`division_mass = 0.05` 的 8 细胞个体每胞 0.045 能量、
+净耗 0.0002/tick，约 t=245 全灭；旧代码把 `_states` 的末条（末次分裂那一刻）当成「末态」，
+正好把这个现象盖住了。
+
+探针里的草案因此改成光合细胞（4）。**这是测试口径修正，不是模拟改动** —— 真实行为没变，
+只是预览不再把「已灭绝」画成「8 细胞」。
+
+### 闸门
+
+- `SmokeTest 137/0`
+- `PreviewReplicaProbe failures=0`
+- `PreviewExtentProbe checks=20 failures=0`
+- `ModeSwitchProbe checks=8 failures=0`：`preview rebuild = 0.1ms`（v0.96.0 约 650ms，v0.95 前 16.7s），`_load_mode avg=0.6ms`
+- `NativeParityProbe failures=0`（未改模拟路径）
+
+---
+
 ## v0.96.0 — 修「切换细胞模式会卡」（2026-12-04）
 
 **类型**：性能 BUG。改 `GenomePreview.gd` / `PreviewWorld.gd`，新增 `ModeSwitchProbe`。

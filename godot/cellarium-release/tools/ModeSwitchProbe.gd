@@ -56,8 +56,8 @@ func _report(label: String, editor: Node, genome: RefCounted) -> void:
 	if modes.size() < 2:
 		return
 
-	# 直接量 PreviewWorld：预览控件在无头环境里可能空转（states=1 就是没分裂），
-	# 所以单独跑一遍真实世界，确认「换模式 = 跑 4000 tick」这件事到底多贵。
+	# 直接量 PreviewWorld：预览控件不再预跑发育（v0.97.0 零步起点），
+	# 这里单独跑一遍真实世界，确认「跑满一整段发育」到底多贵 —— 那才是原先的卡顿来源。
 	var world_script: Script = load("res://scripts/core/data/PreviewWorld.gd") as Script
 	var probe_world: RefCounted = world_script.new() as RefCounted
 	probe_world.call("setup", modes, 0)
@@ -86,8 +86,8 @@ func _report(label: String, editor: Node, genome: RefCounted) -> void:
 		_check(rename_ms < 50.0,
 			"%s: renaming a mode must not rebuild the preview (%.1fms)" % [label, rename_ms])
 	if preview != null:
-		print("MODE_SWITCH: %s preview exists states=%d max_tick=%d" % [
-			label, int(preview.call("get_state_count")), int(preview.get("_max_tick"))])
+		print("MODE_SWITCH: %s preview exists divisions=%d max_tick=%d" % [
+			label, int(preview.call("get_division_count")), int(preview.call("get_max_tick"))])
 		for mode_index in range(mini(2, modes.size())):
 			# 必须改一个**签名里真的存在**的字段，否则 `set_program` 会早退（实测 0.2ms）。
 			# `division_mass` 在签名里；`child1` 不在（模式里叫 `child1_mode`），别用它。
@@ -98,9 +98,13 @@ func _report(label: String, editor: Node, genome: RefCounted) -> void:
 			var begin_rebuild: int = Time.get_ticks_usec()
 			preview.call("set_program", [], draft_for_preview, true, modes)
 			var cost_us: int = Time.get_ticks_usec() - begin_rebuild
-			print("MODE_SWITCH: %s preview rebuild mode%d = %.1fms (states=%d max_tick=%d)" % [
-				label, mode_index, float(cost_us) / 1000.0,
-				int(preview.call("get_state_count")), int(preview.get("_max_tick"))])
+			var cost_ms: float = float(cost_us) / 1000.0
+			print("MODE_SWITCH: %s preview rebuild mode%d = %.1fms (divisions=%d max_tick=%d)" % [
+				label, mode_index, cost_ms,
+				int(preview.call("get_division_count")), int(preview.call("get_max_tick"))])
+			# v0.97.0：改参数只重置世界到合子，**不再跑一整段发育**。
+			_check(cost_ms < 15.0,
+				"%s: editing a gene must not run the simulation (%.1fms, budget 15ms)" % [label, cost_ms])
 
 	var totals: Array[int] = []
 	var commit_us: int = 0

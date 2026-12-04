@@ -3627,8 +3627,10 @@ func _check_dev_editor_landing() -> bool:
 		dev.queue_free(); return false
 	# v0.23.0：预览改为真实模拟内核。前面的 hash 测试把 division_mass 设成 2.0
 	# （超出 Cell Lab 能量上限 0.36，物理上不会分裂）；这里用可分裂阈值显式重建预览。
+	# v0.97.0：类型必须是光合细胞（4）。类型 0 是合子/干细胞，不产能 —— 那样的基因组
+	# 在实验室环境里会稳定饿死，而时间轴末端现在显示的是**真实末态**，不再是末次分裂快照。
 	var preview_draft: Dictionary = {
-		"cell_type": 0, "division_mass": 0.05, "split_ratio": 0.5,
+		"cell_type": 4, "division_mass": 0.05, "split_ratio": 0.5,
 		"max_divisions": 3, "make_glue": true, "max_connections": 16,
 	}
 	preview_node.call("set_program", [], preview_draft, true)
@@ -3636,29 +3638,14 @@ func _check_dev_editor_landing() -> bool:
 	if int(preview_node.call("get_current_tick")) != 0:
 		push_error("SmokeTest: preview timeline must default to tick 0")
 		dev.queue_free(); return false
-	var state_count_gp: int = int(preview_node.call("get_state_count"))
-	if state_count_gp < 2 or int(preview_node.call("get_cell_count_at", state_count_gp - 1)) < 2:
-		push_error("SmokeTest: gene preview did not simulate division sequence")
+	# v0.97.0：位置 0 = 合子、零步 —— `set_program` 不再预跑整段发育（这是卡顿根因）。
+	if int(preview_node.call("get_division_count")) != 0:
+		push_error("SmokeTest: preview must not pre-run development on set_program")
 		dev.queue_free(); return false
-	if int(preview_node.call("get_link_count_at", state_count_gp - 1)) < 1:
-		push_error("SmokeTest: gene preview must show adhesin parent-child links")
+	if int(preview_node.call("get_current_cell_count")) != 1:
+		push_error("SmokeTest: preview at t=0 must show the single zygote")
 		dev.queue_free(); return false
-	if int(preview_node.call("get_split_count_at", state_count_gp - 1)) < 1:
-		push_error("SmokeTest: gene preview must record split indicators")
-		dev.queue_free(); return false
-	# v0.23.0：真实模拟下分裂指示器随分裂累积（单调不减），角度来自真实分裂轴。
-	var prev_split_count: int = 0
-	for split_state in range(state_count_gp):
-		var sc: int = int(preview_node.call("get_split_count_at", split_state))
-		if sc < prev_split_count:
-			push_error("SmokeTest: split indicator count must be monotonic")
-			dev.queue_free(); return false
-		prev_split_count = sc
-	var first_angle: float = float(preview_node.call("get_split_angle_at", 1, 0))
-	if first_angle < 0.0 or first_angle > TAU:
-		push_error("SmokeTest: split indicator angle out of range")
-		dev.queue_free(); return false
-	# v0.26.0：Cell Lab 同款连续时间轴（无上一步/播放/下一步按钮），拖到不同 tick 重跑真实模拟。
+	# v0.26.0：Cell Lab 同款连续时间轴（无上一步/播放/下一步按钮）。
 	var max_tick: int = int(preview_node.call("get_max_tick"))
 	if max_tick < 1:
 		push_error("SmokeTest: genome preview continuous timeline must have tick range")
@@ -3669,13 +3656,37 @@ func _check_dev_editor_landing() -> bool:
 		or preview_node.find_child("NextButton", true, false) != null:
 		push_error("SmokeTest: preview must use single continuous slider without step buttons")
 		dev.queue_free(); return false
-	tl_slider.set_value(0.0)
-	if int(preview_node.call("get_current_tick")) != 0:
-		push_error("SmokeTest: preview timeline seek to zygote failed")
-		dev.queue_free(); return false
+	# 拖到右端才真实发育。完成后时间轴范围收到真实完成 tick（此刻滑块本就在最右）。
 	tl_slider.set_value(float(max_tick))
-	if int(preview_node.call("get_current_tick")) != max_tick:
-		push_error("SmokeTest: preview timeline seek to end failed")
+	if int(preview_node.call("get_division_count")) < 1:
+		push_error("SmokeTest: gene preview did not simulate division sequence")
+		dev.queue_free(); return false
+	if int(preview_node.call("get_current_cell_count")) < 2:
+		push_error("SmokeTest: gene preview end state must have >= 2 cells")
+		dev.queue_free(); return false
+	if int(preview_node.call("get_current_link_count")) < 1:
+		push_error("SmokeTest: gene preview must show adhesin parent-child links")
+		dev.queue_free(); return false
+	if int(preview_node.call("get_current_split_count")) < 1:
+		push_error("SmokeTest: gene preview must derive split indicators")
+		dev.queue_free(); return false
+	# 分裂指示器是「逐当前细胞派生」（Cell Lab j4.I()），数量必须落在 1..当前细胞数。
+	var split_now: int = int(preview_node.call("get_current_split_count"))
+	if split_now > int(preview_node.call("get_current_cell_count")):
+		push_error("SmokeTest: split indicators must not exceed current cell count")
+		dev.queue_free(); return false
+	var first_angle: float = float(preview_node.call("get_first_split_angle"))
+	if first_angle < 0.0 or first_angle > TAU:
+		push_error("SmokeTest: first split angle out of range")
+		dev.queue_free(); return false
+	var settled_tick: int = int(preview_node.call("get_current_tick"))
+	if settled_tick < 1 or settled_tick > max_tick:
+		push_error("SmokeTest: preview settle tick out of range")
+		dev.queue_free(); return false
+	tl_slider.set_value(0.0)
+	if int(preview_node.call("get_current_tick")) != 0 \
+			or int(preview_node.call("get_current_cell_count")) != 1:
+		push_error("SmokeTest: preview timeline seek to zygote failed")
 		dev.queue_free(); return false
 	var preview_hash_before: int = int((dev.get("draft") as RefCounted).call("hash"))
 	preview_node.call("set_program", [], {"cell_type": 0, "division_mass": 2.0, "max_divisions": 3, "make_glue": true, "child1": 0, "child2": 2, "child3": 4, "child4": 10, "child1_angle": 0.0, "child2_angle": 0.25, "child3_angle": 0.5, "child4_angle": 0.75}, true)
@@ -4278,16 +4289,19 @@ func _check_v0160_macro_editor_fields() -> bool:
 		push_error("SmokeTest: genome preview missing for v0.16.0 check")
 		dev.queue_free(); return false
 	# v0.23.0：真实模拟内核要求能量可达阈值；用可分裂 draft（保留 cell 表型字段）。
+	# v0.97.0：改用光合细胞，否则纯干细胞基因组在实验室环境里会饿死（末态 0 细胞）。
 	var v016_draft: Dictionary = dev.call("get_macro_draft")
 	v016_draft["division_mass"] = 0.05
+	v016_draft["cell_type"] = 4
 	preview_node.call("set_program", [], v016_draft, true)
 	# 真实模拟内核 caption 标记"真实模拟"；表型数值由内核 gene 消费而非写进 caption。
-	var caption: String = str(preview_node.call("get_state_caption_at", 0))
+	var caption: String = str(preview_node.call("get_caption"))
 	if not caption.contains("真实模拟"):
 		push_error("SmokeTest: preview must use real-simulation caption: " + caption)
 		dev.queue_free(); return false
-	var state_count: int = int(preview_node.call("get_state_count"))
-	if state_count < 2 or int(preview_node.call("get_cell_count_at", state_count - 1)) < 2:
+	# v0.97.0：发育由拖动时间轴驱动，先拖到右端再看结果。
+	preview_node.call("seek_to_tick", int(preview_node.call("get_max_tick")))
+	if int(preview_node.call("get_current_cell_count")) < 2:
 		push_error("SmokeTest: preview must simulate multiple cell states")
 		dev.queue_free(); return false
 	dev.queue_free()
@@ -4441,14 +4455,16 @@ func _check_v0170_mode_editor_and_preview() -> bool:
 	for m in dev.call("get_modes"):
 		var mc: Dictionary = (m as Dictionary).duplicate(true)
 		mc["division_mass"] = 0.05
+		# v0.97.0：光合细胞，避免实验室环境里饿死（时间轴末端显示真实末态）。
+		mc["cell_type"] = 4
 		sim_modes.append(mc)
 	preview_node.call("set_program", [], dev.call("get_macro_draft"), true, sim_modes)
-	var state_count: int = int(preview_node.call("get_state_count"))
-	# 真实模拟按分裂时刻记录状态，要求至少合子 + 一次分裂。
-	if state_count < 2 or int(preview_node.call("get_cell_count_at", state_count - 1)) < 2:
+	# v0.97.0：拖到时间轴右端才真实发育（`set_program` 只重置到合子）。
+	preview_node.call("seek_to_tick", int(preview_node.call("get_max_tick")))
+	if int(preview_node.call("get_division_count")) < 1 or int(preview_node.call("get_current_cell_count")) < 2:
 		push_error("SmokeTest: mode preview must simulate multiple division states")
 		dev.queue_free(); return false
-	var clicked_mode: int = int(preview_node.call("get_mode_at", state_count - 1, 1))
+	var clicked_mode: int = int(preview_node.call("get_current_cell_mode", 1))
 	if clicked_mode < 0:
 		push_error("SmokeTest: preview cell must expose its mode index")
 		dev.queue_free(); return false
