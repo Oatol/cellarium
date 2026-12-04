@@ -81,6 +81,14 @@ var _neural_value_labels: Array[Label] = []
 var _neural_spins: Array[SpinBox] = []
 var _neural_column: int = 1
 var _neural_index: int = 0
+## v0.91.5：单条连线的选中状态（layer < 0 = 按节点看一组权重）。
+## 64 条边只靠节点选不到「营养 → h2」这种具体一条。
+var _neural_edge_layer: int = -1
+var _neural_edge_from: int = 0
+var _neural_edge_to: int = 0
+var _neural_filter_button: Button = null
+## 弱连接过滤阈值。0 = 全画；0.3 是设计稿的默认档。
+var _neural_threshold: float = 0.3
 var _timeline_rows: HBoxContainer = null
 var _summary_label: Label = null
 var _respiration_option: OptionButton = null
@@ -482,7 +490,20 @@ func _build_left_panel() -> Control:
 ## 因此玩家设计的策略会遗传给子代（不进 GNP1，见 Genome 字段注释）。
 func _build_neural_section() -> Control:
 	var box: VBoxContainer = VBoxContainer.new()
-	box.add_child(_make_section_title("神经权重（10 → 4 → 6）"))
+	# v0.91.5：标题行右侧放「弱连接过滤」开关 —— 300 多像素高时 64 条线会糊成一片。
+	var header: HBoxContainer = HBoxContainer.new()
+	var title: Label = _make_section_title("神经权重（10 → 4 → 6）")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	_neural_filter_button = Button.new()
+	_neural_filter_button.toggle_mode = true
+	_neural_filter_button.button_pressed = true
+	_neural_filter_button.add_theme_font_size_override("font_size", 9)
+	_neural_filter_button.tooltip_text = "隐藏 |权重| 低于阈值的连线。当前选中的那条始终保留"
+	_neural_filter_button.toggled.connect(_on_neural_filter_toggled)
+	header.add_child(_neural_filter_button)
+	box.add_child(header)
+	_refresh_neural_filter_button()
 	var graph_script: Script = load("res://scripts/ui/NeuralGraphView.gd") as Script
 	_neural_graph = graph_script.new() as Control
 	# v0.91.0：设计稿定的是 700×400。给最小高度，宽度随中栏；窗口够大时按比例放大。
@@ -490,6 +511,8 @@ func _build_neural_section() -> Control:
 	_neural_graph.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_neural_graph.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_neural_graph.connect("node_selected", Callable(self, "_on_neural_node_selected"))
+	_neural_graph.connect("edge_selected", Callable(self, "_on_neural_edge_selected"))
+	_neural_graph.call("set_weight_threshold", _neural_threshold)
 	box.add_child(_neural_graph)
 	_neural_hint = Label.new()
 	_neural_hint.add_theme_font_size_override("font_size", 9)
@@ -504,11 +527,50 @@ func _build_neural_section() -> Control:
 ## 输入节点看 4 条出边（到 h0..h3）；隐层节点看 10 条入边（来自 i0..i9）；
 ## 输出节点看 4 条入边（来自 h0..h3）。隐层的出边通过点输出节点访问。
 func _on_neural_node_selected(column: int, index: int) -> void:
+	# 节点与连线两套选中互斥：点节点就回到「看这一组权重」。
+	_neural_edge_layer = -1
 	_neural_column = column
 	_neural_index = index
 	_rebuild_neural_rows()
 
+## v0.91.5：点中一条连线 → 只显示这一条权重的滑块。
+func _on_neural_edge_selected(layer: int, from_index: int, to_index: int) -> void:
+	_neural_edge_layer = layer
+	_neural_edge_from = from_index
+	_neural_edge_to = to_index
+	if layer >= 0:
+		_neural_column = -1
+		_neural_index = -1
+	_rebuild_neural_rows()
+
+func _on_neural_filter_toggled(pressed: bool) -> void:
+	_neural_threshold = 0.3 if pressed else 0.0
+	_refresh_neural_filter_button()
+	if _neural_graph != null:
+		_neural_graph.call("set_weight_threshold", _neural_threshold)
+
+func _refresh_neural_filter_button() -> void:
+	if _neural_filter_button == null:
+		return
+	_neural_filter_button.text = "过滤 |w|>0.3" if _neural_threshold > 0.0 else "显示全部"
+	_neural_filter_button.tooltip_text = (
+		"已隐藏 |权重| < 0.3 的连线（当前选中的那条始终保留）"
+		if _neural_threshold > 0.0 else "显示全部 64 条连线")
+
+func _neural_edge_label() -> String:
+	if _neural_edge_layer == 0:
+		return "%s → h%d" % [NEURAL_INPUT_NAMES[_neural_edge_from], _neural_edge_to]
+	if _neural_edge_layer == 1:
+		return "h%d → %s" % [_neural_edge_from, NEURAL_OUTPUT_NAMES[_neural_edge_to]]
+	return "—"
+
 func _neural_weight_index(offset: int) -> int:
+	# v0.91.5：选中单条连线时只有一行，索引与 offset 无关。
+	if _neural_edge_layer == 0:
+		return _neural_edge_to * NEURAL_INPUT_COUNT + _neural_edge_from
+	if _neural_edge_layer == 1:
+		return (NEURAL_HIDDEN_COUNT * NEURAL_INPUT_COUNT
+			+ _neural_edge_to * NEURAL_HIDDEN_COUNT + _neural_edge_from)
 	match _neural_column:
 		0:
 			# 输入 index → h{offset}
@@ -528,10 +590,13 @@ func _rebuild_neural_rows() -> void:
 	_neural_sliders.clear()
 	_neural_value_labels.clear()
 	_neural_spins.clear()
+	var edge_mode: bool = _neural_edge_layer >= 0
 	var is_hidden: bool = _neural_column == 1
-	var count: int = NEURAL_INPUT_COUNT if is_hidden else NEURAL_HIDDEN_COUNT
+	var count: int = 1 if edge_mode else (NEURAL_INPUT_COUNT if is_hidden else NEURAL_HIDDEN_COUNT)
 	if _neural_hint != null:
-		if _neural_column == 0:
+		if edge_mode:
+			_neural_hint.text = "已选中单条连线「%s」— 拖滑块只改这一条；点空白处回到按节点查看" % _neural_edge_label()
+		elif _neural_column == 0:
 			_neural_hint.text = "输入「%s」到 4 个隐层节点的权重" % NEURAL_INPUT_NAMES[_neural_index]
 		elif _neural_column == 1:
 			_neural_hint.text = "隐层 h%d 从 10 个输入接收的权重" % _neural_index
@@ -540,11 +605,13 @@ func _rebuild_neural_rows() -> void:
 	for k in range(count):
 		var row: HBoxContainer = HBoxContainer.new()
 		var label: Label = Label.new()
-		if is_hidden:
+		if edge_mode:
+			label.text = _neural_edge_label()
+		elif is_hidden:
 			label.text = "← " + NEURAL_INPUT_NAMES[k]
 		else:
 			label.text = "→ h%d" % k
-		label.custom_minimum_size = Vector2(84, 0)
+		label.custom_minimum_size = Vector2(110 if edge_mode else 84, 0)
 		label.add_theme_font_size_override("font_size", 10)
 		var slider: HSlider = HSlider.new()
 		slider.min_value = -3.0
@@ -604,6 +671,7 @@ func _refresh_neural_rows() -> void:
 	if _neural_graph != null:
 		_neural_graph.call("set_weights", weights)
 		_neural_graph.call("set_selection", _neural_column, _neural_index)
+		_neural_graph.call("set_edge_selection", _neural_edge_layer, _neural_edge_from, _neural_edge_to)
 	if _neural_sliders.is_empty():
 		return
 	for offset in range(_neural_sliders.size()):

@@ -183,6 +183,7 @@ func _build_panel_chrome() -> void:
 		["MicroscopePanel", "显微镜 · MICROSCOPE", false],
 		["SpeedPanel", "倍速 · SPEED", false],
 		["CellEditorPanel", "细胞编辑 · CELL EDITOR", false],
+		["NewDishPanel", "新建培养皿 · NEW DISH", false],
 		["../AnalysisPanel", "报告/诊断 · ANALYSIS", true],
 		["../Minimap", "小地图 · MINIMAP", false],
 	]
@@ -216,6 +217,7 @@ func _build_panel_toggles() -> void:
 		["分析", "../AnalysisPanel"],
 		["小地图", "../Minimap"],
 		["细胞编辑", "CellEditorPanel"],
+		["新建培养皿", "NewDishPanel"],
 		["光场", "@field"],
 		["食物", "@food"],
 	]

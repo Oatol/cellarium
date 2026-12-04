@@ -10,6 +10,7 @@
 [ext_resource type="Script" path="res://scripts/rendering/CellLayer.gd" id="8_cells"]
 [ext_resource type="Script" path="res://scripts/ui/GameHUD.gd" id="9_hud"]
 [ext_resource type="Script" path="res://scripts/ui/Minimap.gd" id="23_minimap"]
+[ext_resource type="Script" path="res://scripts/ui/NewDishPanel.gd" id="24_newdish"]
 [ext_resource type="Script" path="res://scripts/ui/AnalysisPanel.gd" id="10_analysis"]
 [ext_resource type="Script" path="res://scripts/rendering/CellBatchRenderer.gd" id="11_batch"]
 [ext_resource type="Script" path="res://scripts/rendering/PostprocessLayer.gd" id="12_post"]
@@ -324,6 +325,10 @@ offset_right = -436.0
 offset_bottom = 56.0
 grow_horizontal = 0
 text = "细胞编辑"
+
+[node name="NewDishPanel" type="PanelContainer" parent="UI/HUD"]
+visible = false
+script = ExtResource("24_newdish")
 
 [node name="CellEditorPanel" parent="UI/HUD" instance=ExtResource("17_devpanel")]
 layout_mode = 1

@@ -54,6 +54,8 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://scripts/ui/GameHUD.gd",
 	"res://scripts/ui/UiTheme.gd",
 	"res://scripts/ui/Minimap.gd",
+	"res://scripts/ui/NeuralGraphView.gd",
+	"res://scripts/ui/NewDishPanel.gd",
 	"res://scripts/ui/SemanticRegistry.gd",
 	"res://scripts/agent/AgentBridge.gd",
 	"res://tools/GpuSamplingTest.gd",
@@ -124,6 +126,10 @@ const SCRIPT_MANIFEST: Array[String] = [
 	"res://tools/FoodIntakeProbe.gd",
 	# v0.91.3：小地图交互（点击跳转 / 滚轮缩放 / 视野框随 zoom 变化）。
 	"res://tools/MinimapInputProbe.gd",
+	# v0.91.5：神经权重图的连线命中与弱连接过滤。
+	"res://tools/NeuralGraphProbe.gd",
+	# v0.92.0：创建培养皿（表单 → 环境 / 容量 / 清空 / 投放）。
+	"res://tools/NewDishProbe.gd",
 	"res://tools/CellBatchOriginParityProbe.gd",
 	"res://tools/DenseClusterProbe.gd",
 	"res://tools/WindowPerfScenario.gd",
